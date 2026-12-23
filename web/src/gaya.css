@@ -1,0 +1,82 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+:root{--ease:cubic-bezier(.22,1,.36,1);--spring:cubic-bezier(.34,1.45,.5,1)}
+body{font-family:"Plus Jakarta Sans Variable",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility;background:#F8FAFC}
+h1,h2,h3{letter-spacing:-.022em;text-wrap:balance}
+html{scroll-behavior:smooth}
+
+/* sentuhan: butang, kad, medan */
+button,label.cursor-pointer{transition:transform .25s var(--spring),background-color .25s,color .25s,border-color .25s,box-shadow .3s,opacity .25s,filter .25s;-webkit-tap-highlight-color:transparent}
+button:not(:disabled):active,label.cursor-pointer:active{transform:scale(.955);transition-duration:.08s}
+@media (hover:hover){main button:not(:disabled):hover{filter:brightness(1.04);box-shadow:0 8px 18px -10px rgb(15 23 42/.45);transform:translateY(-1px)}
+ .lift{transition:transform .35s var(--ease),box-shadow .35s var(--ease),border-color .35s}
+ .lift:hover{transform:translateY(-4px);box-shadow:0 18px 34px -20px rgb(30 58 138/.45);border-color:#bfdbfe}}
+input,select{transition:border-color .25s,box-shadow .25s}
+input:focus-visible,select:focus-visible{outline:none;border-color:#2563eb;box-shadow:0 0 0 4px rgb(37 99 235/.16)}
+
+/* masuk bertingkat */
+@keyframes rise{from{opacity:0;transform:translateY(22px) scale(.98)}to{opacity:1;transform:none}}
+.stagger>*:not([role=dialog]){animation:rise .65s var(--ease) backwards}
+.stagger>*:nth-child(2){animation-delay:70ms}.stagger>*:nth-child(3){animation-delay:140ms}.stagger>*:nth-child(4){animation-delay:200ms}
+.stagger>*:nth-child(5){animation-delay:255ms}.stagger>*:nth-child(6){animation-delay:305ms}.stagger>*:nth-child(7){animation-delay:350ms}
+.stagger>*:nth-child(8){animation-delay:390ms}.stagger>*:nth-child(9){animation-delay:425ms}.stagger>*:nth-child(10){animation-delay:455ms}
+.stagger>*:nth-child(11){animation-delay:480ms}.stagger>*:nth-child(n+12){animation-delay:505ms}
+
+/* tukar halaman */
+.vt-page{view-transition-name:page}.vt-head{view-transition-name:head}.vt-bar{view-transition-name:bar}
+.pill{position:absolute;inset:0;border-radius:inherit;view-transition-name:navpill}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.28s}
+::view-transition-old(page){animation:leave .2s ease-in both}
+::view-transition-new(page){animation:none}
+::view-transition-old(navpill),::view-transition-new(navpill){height:100%}
+::view-transition-group(navpill){animation-duration:.42s;animation-timing-function:var(--spring)}
+@keyframes leave{to{opacity:0;transform:translateY(-12px);filter:blur(5px)}}
+
+/* menu, popup, pemberitahuan */
+.scrim{animation:fade .3s ease both}.drawer{animation:slide-in .42s var(--ease) both}
+.pop{transform-origin:top right;animation:pop .38s var(--spring) both}
+.sheet{animation:sheet .45s var(--spring) both}
+.closing .scrim,.closing.scrim{animation:fade .25s ease reverse both}
+.closing .drawer{animation:slide-out .25s ease-in both}
+.closing .sheet{animation:sheet-out .22s ease-in both}
+.closing.pop{animation:sheet-out .2s ease-in both}
+.drawer nav button{animation:nav-in .45s var(--ease) backwards}
+.drawer nav button:nth-of-type(2){animation-delay:40ms}.drawer nav button:nth-of-type(3){animation-delay:80ms}.drawer nav button:nth-of-type(4){animation-delay:120ms}.drawer nav button:nth-of-type(5){animation-delay:160ms}.drawer nav button:nth-of-type(6){animation-delay:200ms}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+@keyframes slide-in{from{transform:translateX(-102%)}to{transform:none}}
+@keyframes slide-out{to{transform:translateX(-102%)}}
+@keyframes pop{from{opacity:0;transform:translateY(-8px) scale(.9)}to{opacity:1;transform:none}}
+@keyframes sheet{from{opacity:0;transform:translateY(40px) scale(.94)}to{opacity:1;transform:none}}
+@keyframes sheet-out{to{opacity:0;transform:translateY(24px) scale(.96)}}
+@keyframes nav-in{from{opacity:0;transform:translateX(-18px)}to{opacity:1;transform:none}}
+
+/* kecil-kecil */
+.bump{animation:bump .42s var(--spring)}
+@keyframes bump{40%{transform:scale(1.12)}}
+.ring-bell{transform-origin:50% 0;animation:ring 3.6s ease-in-out 1s 2}
+@keyframes ring{0%,16%,100%{transform:rotate(0)}3%{transform:rotate(16deg)}6%{transform:rotate(-13deg)}9%{transform:rotate(9deg)}12%{transform:rotate(-5deg)}}
+.dot{animation:dot 1.8s ease-out infinite}
+@keyframes dot{0%{box-shadow:0 0 0 0 rgb(244 63 94/.6)}100%{box-shadow:0 0 0 7px rgb(244 63 94/0)}}
+.kenburns{animation:ken 18s ease-in-out infinite alternate}
+@keyframes ken{from{transform:scale(1)}to{transform:scale(1.09) translate(-1.5%,-1%)}}
+.aurora{position:absolute;border-radius:999px;filter:blur(70px);opacity:.55;animation:drift 11s ease-in-out infinite alternate;pointer-events:none}
+@keyframes drift{to{transform:translate(60px,40px) scale(1.25)}}
+.float{animation:float 4s ease-in-out infinite}
+@keyframes float{50%{transform:translateY(-6px)}}
+.hh{perspective:700px}
+.hh-l{display:inline-block;transform-origin:50% 100%;animation:hh-in .7s cubic-bezier(.2,.9,.25,1.25) both}
+.hh-out .hh-l{animation:hh-out .38s cubic-bezier(.6,0,.8,.3) both}
+.hh-k{animation:hh-fade .6s ease both}
+.hh-out .hh-k{animation:hh-fade .3s ease reverse both}
+.hh-bar{transform-origin:left;animation:hh-bar .8s .25s cubic-bezier(.7,0,.2,1) both}
+.hh-shine{position:absolute;top:0;bottom:0;width:35%;background:linear-gradient(100deg,transparent,rgba(255,255,255,.22),transparent);animation:hh-shine 1.3s .15s ease-in-out both;pointer-events:none}
+@keyframes hh-in{from{opacity:0;transform:translateY(70%) rotateX(-85deg);filter:blur(6px)}to{opacity:1;transform:none;filter:blur(0)}}
+@keyframes hh-out{from{opacity:1;transform:none}to{opacity:0;transform:translateY(-60%) rotateX(70deg);filter:blur(5px)}}
+@keyframes hh-fade{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+@keyframes hh-bar{from{transform:scaleX(0)}to{transform:scaleX(1)}}
+@keyframes hh-shine{from{left:-40%}to{left:120%}}
+@media (prefers-reduced-motion:reduce){.hh-l,.hh-k,.hh-bar{animation:none!important}.hh-shine{display:none}}
+
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-delay:0ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}}
+.shake{animation:shake .45s ease}
+@keyframes shake{20%,60%{transform:translateX(-8px)}40%,80%{transform:translateX(8px)}}
