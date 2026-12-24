@@ -32,7 +32,7 @@ function doPost(e) {
     if (b.aksi === 'tetapan') return jawab_({ ok: true, data: bacaTetapan_() });
     if (b.aksi === 'masuk') return jawab_({ ok: true, data: masuk_(d.token) });
     var guru = sesi_(b.sesi);
-    var aksi = { mula: mula_, simpan: simpan_, padam: padam_, admin: admin_, simpanTetapan: simpanTetapan_, keluar: keluar_ };
+    var aksi = { mula: mula_, simpan: simpan_, padam: padam_, admin: admin_, simpanTetapan: simpanTetapan_, keluar: keluar_, semakFail: semakFail_, hantar: hantar_, rekod: rekod_, dokumen: dokumen_, putus: putus_ };
     if (!Object.prototype.hasOwnProperty.call(aksi, b.aksi)) throw ralat_('Permintaan tidak dikenali.');
     return jawab_({ ok: true, data: aksi[b.aksi](guru, d, b.sesi) });
   } catch (x) {
@@ -286,8 +286,236 @@ function simpanTetapan_(guru, d, s) {
   });
 }
 
+/* ---------- rekod PAJSK ---------- */
+var EKSTRA = 'Extra Curriculum', KUMPULAN_EKSTRA = ['Pengawas & PSS', 'Jawatan Lain', 'Program NILAM'], MSSD = 'MSSD';
+var PERINGKAT = ['Sekolah', 'Daerah', 'Negeri', 'Kebangsaan', 'Antarabangsa'], PENCAPAIAN = ['Juara 1', 'Juara 2', 'Juara 3', 'Penyertaan'];
+var BINTANG = ['1 Bintang', '2 Bintang', '3 Bintang', '4 Bintang', '5 Bintang'];
+/** Garis panduan PAJSK, Jadual 13. Ketua Pengawas = Ketua Murid, Penolong Ketua Pengawas = Penolong Ketua Murid. */
+var JAWATAN = {
+  'Ketua Murid': 10, 'Ketua Pengawas': 10, 'Timbalan Ketua Murid': 8, 'Penolong Ketua Murid': 8, 'Penolong Ketua Pengawas': 8,
+  'Ketua Asrama': 7, 'Ketua PRS': 7, 'Ketua BADAR': 7, 'Pengerusi Badan Perkhidmatan Sekolah': 7,
+  'Penolong Ketua Asrama': 6, 'Pengawas PSS': 6, 'Pengawas Pusat Sumber': 6,
+  'AJK Utama': 5, 'Bendahari': 5, 'Setiausaha': 5, 'Ketua Biro': 5, 'Pengawas Koperasi': 5, 'Ketua Kelas': 5, 'Ketua Tingkatan': 5,
+  'AJK Kecil Biro': 3, 'Ketua Bilik': 3, 'Ketua Dorm': 3, 'Penolong Ketua Kelas': 3, 'Penolong Ketua Tingkatan': 3, 'Penolong Ketua Bilik': 3
+};
+/** Ayat Jadual 13 untuk jawatan ini boleh dibaca dua cara: dicadang sahaja, admin sahkan. */
+var JAWATAN_CADANGAN = { 'Pengawas': 7 };
+/** Jadual 17: [1..5 bintang]. null = tiada dalam jadual. */
+var SKOR_NILAM = { 'Sekolah': [3, 4, 5, 6, 7], 'Daerah': [4, 5, 6, 7, 8], 'Negeri': [null, null, null, null, 9], 'Kebangsaan': [null, null, null, null, 10] };
+var LAJUR_REKOD = ['ID HANTARAN', 'NO', 'STATUS', 'MASA HANTAR', 'GURU', 'EMEL GURU', 'KATEGORI', 'KUMPULAN', 'ID MURID', 'NAMA', 'KELAS', 'PROGRAM', 'TARIKH', 'TEMPAT', 'PENGANJUR', 'PERINGKAT', 'PENCAPAIAN', 'JAWATAN', 'SKOR', 'NOTA', 'DOKUMEN', 'SEBAB', 'DISEMAK OLEH', 'MASA SEMAK'];
+var MEDAN = ['id', 'no', 'status', 'masa', 'guru', 'emel', 'kategori', 'kumpulan', 'idMurid', 'nama', 'kelas', 'program', 'tarikh', 'tempat', 'penganjur', 'peringkat', 'pencapaian', 'jawatan', 'skor', 'nota', 'dokumen', 'sebab', 'penyemak', 'masaSemak'];
+var JENIS_DOKUMEN = ['Sijil penyertaan', 'Sijil pencapaian', 'Surat BSKK', 'Dokumen sokongan'];
+
+/** Teks bebas daripada cikgu. Tanda formula di hadapan dibuang supaya Sheet tidak menjalankannya. */
+function teks_(x, had) { return String(x === null || x === undefined ? '' : x).replace(/[\r\n\t|]+/g, ' ').replace(/^[\s=+\-@']+/, '').trim().slice(0, had || 150); }
+function masa_() { return Utilities.formatDate(new Date(), ZON, 'yyyy-MM-dd HH:mm'); }
+function senaraiPadan_(senarai, x) { return senarai.filter(function (s) { return kunci_(s) === kunci_(x); })[0] || ''; }
+
+/** Semua murid dalam tiga sheet pendaftaran: [nama, kelas, id, kategori, kumpulan]. */
+function semuaMurid_() {
+  var c = CacheService.getScriptCache(), n = Number(c.get('murid:n') || 0), teks = '', i;
+  for (i = 0; i < n; i++) { var p = c.get('murid:' + i); if (p === null) { teks = ''; break; } teks += p; }
+  if (teks) try { return JSON.parse(teks); } catch (x) { /* cache bercampur: baca semula */ }
+  var hasil = [];
+  Object.keys(RASMI).forEach(function (kat) {
+    tabKumpulan_(SpreadsheetApp.openById(RASMI[kat])).forEach(function (sh) {
+      bacaMurid_(sh).murid.forEach(function (m) { hasil.push([m.nama, m.kelas, m.id, kat, sh.getName()]); });
+    });
+  });
+  var b = JSON.stringify(hasil).match(/[\s\S]{1,30000}/g);
+  b.forEach(function (x, k) { c.put('murid:' + k, x, 300); }); c.put('murid:n', String(b.length), 300);
+  return hasil;
+}
+function kunciMurid_(nama, kelas) { return kemas_(nama) + '|' + kunci_(kelas); }
+
+function semakKumpulan_(guru, d) {
+  if (d.kategori === EKSTRA) { if (KUMPULAN_EKSTRA.indexOf(d.kumpulan) < 0) throw ralat_('Kumpulan tidak dikenali.'); return; }
+  var id = idSheet_(d.kategori);
+  if (d.kategori === 'Sukan & Permainan' && d.kumpulan === MSSD) return;
+  var tab = tabKumpulan_(SpreadsheetApp.openById(id)).map(function (s) { return s.getName(); });
+  if (tab.indexOf(d.kumpulan) < 0 || kumpulanGuru_(guru, d.kategori, tab).indexOf(d.kumpulan) < 0) throw ralat_('Anda tiada akses kepada kumpulan ini.');
+}
+/** Setiap baris mendapat hasil: ok | semak (admin putuskan) | salah (betulkan dahulu). */
+function semakBaris_(d) {
+  if (!Array.isArray(d.baris) || !d.baris.length) throw ralat_('Tiada nama murid dalam fail ini.');
+  if (d.baris.length > 200) throw ralat_('Had 200 baris untuk satu fail.');
+  var ikut = {}, namaAda = {}, dahulu = {}, program = '';
+  semuaMurid_().forEach(function (m) {
+    var k = kunciMurid_(m[0], m[1]); (ikut[k] = ikut[k] || []);
+    if (m[2] && ikut[k].indexOf(m[2]) < 0) ikut[k].push(m[2]);
+    namaAda[kemas_(m[0])] = true;
+  });
+  return d.baris.map(function (r, i) {
+    r = r || {};
+    var o = { no: i + 1, nama: teks_(r.nama), kelas: teks_(r.kelas, 40), program: teks_(r.program), peringkat: teks_(r.peringkat, 40), pencapaian: teks_(r.pencapaian, 60), jawatan: teks_(r.jawatan, 80), idMurid: '', skor: '', hasil: 'ok', nota: '' };
+    var salah = function (n) { o.hasil = 'salah'; o.nota = n; return o; }, semak = function (n) { o.hasil = 'semak'; o.nota = n; };
+    if (!o.nama || !o.kelas) return salah('Nama atau kelas kosong.');
+    var id = ikut[kunciMurid_(o.nama, o.kelas)];
+    if (!id) return salah(namaAda[kemas_(o.nama)] ? 'Nama ada, tetapi kelas tidak sama dengan Google Sheet.' : 'Nama tiada dalam Google Sheet pendaftaran.');
+    if (id.length > 1) semak('Dua murid ada nama dan kelas yang sama. Semak ID murid.'); else o.idMurid = id[0] || '';
+    if (d.kategori === EKSTRA) {
+      o.program = d.kumpulan;
+      if (d.kumpulan === 'Program NILAM') {
+        o.jawatan = '';
+        if (!o.peringkat || !o.pencapaian) return salah('Peringkat atau bintang kosong.');
+        var p = senaraiPadan_(PERINGKAT, o.peringkat), b = senaraiPadan_(BINTANG, o.pencapaian), s = p && b && SKOR_NILAM[p] ? SKOR_NILAM[p][BINTANG.indexOf(b)] : null;
+        o.peringkat = p || o.peringkat; o.pencapaian = b || o.pencapaian;
+        if (s) o.skor = s; else semak('Gabungan peringkat dan bintang ini tiada dalam Jadual 17.');
+      } else {
+        o.peringkat = ''; o.pencapaian = '';
+        if (!o.jawatan) return salah('Jawatan kosong.');
+        var j = senaraiPadan_(Object.keys(JAWATAN), o.jawatan), c = senaraiPadan_(Object.keys(JAWATAN_CADANGAN), o.jawatan);
+        if (j) { o.jawatan = j; o.skor = JAWATAN[j]; }
+        else if (c) { o.jawatan = c; o.skor = JAWATAN_CADANGAN[c]; semak('Jawatan ini perlu disahkan admin.'); }
+        else semak('Jawatan ini tiada dalam Jadual 13. Admin akan tentukan.');
+      }
+    } else {
+      o.jawatan = '';
+      if (!o.program || !o.peringkat || !o.pencapaian) return salah('Nama program, peringkat atau pencapaian kosong.');
+      if (!program) program = o.program;
+      if (kemas_(program) !== kemas_(o.program)) return salah('Satu fail untuk satu program sahaja. Asingkan "' + o.program + '".');
+      o.program = program;
+      var pr = senaraiPadan_(PERINGKAT, o.peringkat), pc = senaraiPadan_(PENCAPAIAN, o.pencapaian);
+      if (pr) o.peringkat = pr; if (pc) o.pencapaian = pc;
+      if (!pr || !pc) semak((pr ? 'Pencapaian' : 'Peringkat') + ' tiada dalam senarai. Admin akan semak.');
+    }
+    var k = kunciRekod_(d.kategori, d.kumpulan, o);
+    if (dahulu[k]) return salah('Baris ini berulang dalam fail.');
+    dahulu[k] = true;
+    return o;
+  });
+}
+function kunciRekod_(kategori, kumpulan, o) { return [kategori, kumpulan, kunciMurid_(o.nama, o.kelas), kemas_(o.program), kemas_(o.peringkat), kemas_(o.pencapaian), kemas_(o.jawatan)].join('~'); }
+function perluBskk_(d, baris) { return d.kategori !== EKSTRA && d.kumpulan !== MSSD && baris.some(function (r) { return r.peringkat !== 'Sekolah'; }); }
+function semakFail_(guru, d) {
+  semakKumpulan_(guru, d); var b = semakBaris_(d);
+  return { bskk: perluBskk_(d, b), baris: b.map(function (r) { return { no: r.no, nama: r.nama, kelas: r.kelas, program: r.program, peringkat: r.peringkat, pencapaian: r.pencapaian, jawatan: r.jawatan, hasil: r.hasil, nota: r.nota }; }) };
+}
+
+function tabRekod_() {
+  var id = sifat_('DATABASE'), sh = id && SpreadsheetApp.openById(id).getSheetByName('REKOD');
+  if (!sh) throw ralat_('Rekod PAJSK belum dipasang. Admin perlu jalankan pasang() dalam Apps Script.');
+  return sh;
+}
+function bacaRekod_(sh) {
+  if (sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, MEDAN.length).getDisplayValues().map(function (r, i) {
+    var o = { baris: i + 2 }; MEDAN.forEach(function (m, k) { o[m] = r[k]; });
+    o.dokumen = o.dokumen.split('\n').filter(Boolean).map(function (x) { var p = x.split(' | '); return { jenis: p[0], nama: p[1], id: (String(p[2]).match(/\/d\/([\w-]+)/) || [])[1] }; });
+    return o;
+  }).filter(function (o) { return o.id; });
+}
+/** Bait awal fail mesti sepadan dengan jenisnya, bukan sekadar nama fail. */
+function fail_(x) {
+  if (!x || JENIS_DOKUMEN.indexOf(x.jenis) < 0 || typeof x.data !== 'string') throw ralat_('Dokumen tidak sah.');
+  var bait; try { bait = Utilities.base64Decode(x.data); } catch (e) { throw ralat_('Dokumen rosak. Pilih semula fail itu.'); }
+  var h = bait.slice(0, 4).map(function (b) { return ('0' + (b & 255).toString(16)).slice(-2); }).join('');
+  var jenis = h === '25504446' ? ['application/pdf', '.pdf'] : h === '89504e47' ? ['image/png', '.png'] : h.indexOf('ffd8ff') === 0 ? ['image/jpeg', '.jpg'] : null;
+  if (!jenis) throw ralat_('Dokumen mesti PDF, JPG atau PNG.');
+  return { jenis: x.jenis, bait: bait, mime: jenis[0], nama: (teks_(x.nama, 80).replace(/\.[a-z0-9]{1,5}$/i, '') || 'dokumen') + jenis[1] };
+}
+function hantar_(guru, d) {
+  semakKumpulan_(guru, d);
+  var baris = semakBaris_(d), dok = Array.isArray(d.dokumen) ? d.dokumen : [], ekstra = d.kategori === EKSTRA;
+  if (baris.some(function (r) { return r.hasil === 'salah'; })) throw ralat_('Ada baris yang perlu dibetulkan. Muat naik semula fail Excel.');
+  var tarikh = ekstra ? '' : String(d.tarikh || ''), tempat = ekstra ? '' : teks_(d.tempat), penganjur = ekstra ? '' : teks_(d.penganjur);
+  if (!ekstra && (!/^\d{4}-\d{2}-\d{2}$/.test(tarikh) || !tempat || !penganjur)) throw ralat_('Isi tarikh, tempat dan penganjur.');
+  if (dok.length > 10) throw ralat_('Had 10 dokumen untuk satu hantaran.');
+  var saiz = dok.reduce(function (n, x) { return n + String(x && x.data || '').length; }, 0);
+  if (saiz > 20 * 1024 * 1024) throw ralat_('Jumlah dokumen melebihi 15 MB.');
+  var fail = dok.map(fail_), ada = function (j) { return fail.some(function (f) { return f.jenis === j; }); };
+  if (!ekstra && !ada('Sijil penyertaan')) throw ralat_('Sijil penyertaan wajib.');
+  if (perluBskk_(d, baris) && !ada('Surat BSKK')) throw ralat_('Surat BSKK wajib untuk aktiviti luar.');
+  var sh = tabRekod_(), folder = sifat_('DOKUMEN');
+  if (fail.length && !folder) throw ralat_('Folder dokumen belum dipasang. Admin perlu jalankan pasang() dalam Apps Script.');
+  var id = 'H' + Utilities.getUuid().replace(/-/g, '').slice(0, 10).toUpperCase(), cipta = [];
+  try {
+    var baru = berkunci_(function () {
+      var sedia = {}; bacaRekod_(sh).forEach(function (r) { if (r.status !== 'DITOLAK') sedia[kunciRekod_(r.kategori, r.kumpulan, r)] = true; });
+      var ulang = baris.filter(function (r) { return sedia[kunciRekod_(d.kategori, d.kumpulan, r)]; });
+      if (ulang.length) throw ralat_('Sudah pernah dihantar: ' + ulang.slice(0, 5).map(function (r) { return r.nama; }).join(', ') + (ulang.length > 5 ? ' dan ' + (ulang.length - 5) + ' lagi' : '') + '. Buang baris itu dan cuba semula.');
+      var f = fail.length ? DriveApp.getFolderById(folder) : null;
+      var pautan = fail.map(function (x) { var y = f.createFile(Utilities.newBlob(x.bait, x.mime, id + ' - ' + x.jenis + ' - ' + x.nama)); cipta.push(y); return [x.jenis, x.nama, 'https://drive.google.com/file/d/' + y.getId() + '/view'].join(' | '); }).join('\n');
+      var nilai = baris.map(function (r) {
+        var o = { id: id, no: r.no, status: 'MENUNGGU', masa: masa_(), guru: teks_(guru.nama), emel: guru.emel, kategori: d.kategori, kumpulan: d.kumpulan, idMurid: teks_(r.idMurid), nama: r.nama, kelas: r.kelas, program: r.program, tarikh: tarikh, tempat: tempat, penganjur: penganjur, peringkat: r.peringkat, pencapaian: r.pencapaian, jawatan: r.jawatan, skor: r.skor, nota: r.nota, dokumen: pautan };
+        return MEDAN.map(function (m) { return o[m] === undefined ? '' : String(o[m]); });
+      });
+      var mula = sh.getLastRow() + 1, kurang = mula + nilai.length - 1 - sh.getMaxRows();
+      if (kurang > 0) sh.insertRowsAfter(sh.getMaxRows(), kurang);
+      sh.getRange(mula, 1, nilai.length, MEDAN.length).setNumberFormat('@').setValues(nilai);
+      return nilai.length;
+    });
+    return { id: id, baris: baru };
+  } catch (x) { cipta.forEach(function (f) { try { f.setTrashed(true); } catch (e) { console.error(e); } }); throw x; }
+}
+
+/** Cikgu nampak hantaran sendiri dan rekod LULUS murid dalam kumpulannya. Admin nampak semua. */
+function penapisRekod_(guru) {
+  if (guru.admin) return function () { return true; };
+  var tab = {}, murid = {}, semua = semuaMurid_();
+  semua.forEach(function (m) { (tab[m[3]] = tab[m[3]] || {})[m[4]] = true; });
+  Object.keys(tab).forEach(function (k) { tab[k] = kumpulanGuru_(guru, k, Object.keys(tab[k])); });
+  semua.forEach(function (m) { if (tab[m[3]].indexOf(m[4]) >= 0) murid[kunciMurid_(m[0], m[1])] = true; });
+  return function (r) { return r.emel === guru.emel || r.status === 'LULUS' && !!murid[kunciMurid_(r.nama, r.kelas)]; };
+}
+function rekod_(guru) {
+  return bacaRekod_(tabRekod_()).filter(penapisRekod_(guru)).map(function (r) {
+    var o = {}; MEDAN.forEach(function (m) { o[m] = r[m]; });
+    o.no = Number(r.no); o.saya = r.emel === guru.emel; delete o.emel;
+    if (!guru.admin) delete o.skor;
+    return o;
+  });
+}
+function dokumen_(guru, d) {
+  var boleh = penapisRekod_(guru), jumpa = null;
+  bacaRekod_(tabRekod_()).forEach(function (r) { if (!jumpa && r.dokumen.some(function (x) { return x.id && x.id === d.id; }) && boleh(r)) jumpa = r; });
+  if (!jumpa) throw ralat_('Dokumen tidak dijumpai.');
+  var b = DriveApp.getFileById(d.id).getBlob();
+  return { mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) };
+}
+/** Satu pintu untuk lulus atau tolak. Telegram akan guna fungsi yang sama. */
+function putus_(guru, d) {
+  if (!guru.admin) throw ralat_('Akaun ini bukan admin.');
+  if (!Array.isArray(d.keputusan) || !d.keputusan.length) throw ralat_('Tiada keputusan dipilih.');
+  return berkunci_(function () {
+    var sh = tabRekod_(), ikut = {}, tulis = [], sudah = {};
+    bacaRekod_(sh).forEach(function (r) { if (r.id === d.id) ikut[r.no] = r; });
+    d.keputusan.forEach(function (k) {
+      var r = ikut[k.no], sebab = teks_(k.sebab, 200), skor = '';
+      if (!r || r.status !== 'MENUNGGU' || sudah[k.no]) throw ralat_('Rekod ini sudah diputuskan. Muat semula senarai.', 'BERUBAH');
+      if (typeof k.lulus !== 'boolean') throw ralat_('Keputusan tidak sah.');
+      sudah[k.no] = true;
+      if (!k.lulus && !sebab) throw ralat_('Isi sebab untuk ' + r.nama + '.');
+      if (r.kategori === EKSTRA) {
+        skor = k.skor === undefined || k.skor === '' ? r.skor : String(k.skor);
+        if (k.lulus && !/^([1-9]|10)$/.test(skor)) throw ralat_('Pilih markah untuk ' + r.nama + '.');
+      }
+      tulis.push([r.baris, k.lulus ? 'LULUS' : 'DITOLAK', k.lulus ? skor : r.skor, k.lulus ? '' : sebab]);
+    });
+    var m = function (x) { return MEDAN.indexOf(x) + 1; };
+    tulis.forEach(function (t) {
+      sh.getRange(t[0], m('skor')).setValue(t[2]);
+      sh.getRange(t[0], m('sebab'), 1, 3).setValues([[t[3], teks_(guru.nama), masa_()]]);
+      sh.getRange(t[0], m('status')).setValue(t[1]);
+    });
+    return { diputus: tulis.length };
+  });
+}
+/** Tab REKOD menyimpan semua. LULUS dan DITOLAK ialah paparan automatik daripadanya. */
+function pasangRekod_(p) {
+  var ss = SpreadsheetApp.openById(p.getProperty('DATABASE'));
+  ['REKOD', 'LULUS', 'DITOLAK'].forEach(function (n) {
+    if (ss.getSheetByName(n)) return;
+    var sh = ss.insertSheet(n), kurang = LAJUR_REKOD.length - sh.getMaxColumns();
+    if (kurang > 0) sh.insertColumnsAfter(sh.getMaxColumns(), kurang);
+    sh.getRange(1, 1, 1, LAJUR_REKOD.length).setValues([LAJUR_REKOD]).setFontWeight('bold'); sh.setFrozenRows(1);
+    if (n !== 'REKOD') sh.getRange(2, 1).setFormula('=IFERROR(FILTER(REKOD!A2:' + huruf_(LAJUR_REKOD.length - 1) + ',REKOD!C2:C="' + n + '"),"")');
+  });
+  if (!p.getProperty('DOKUMEN')) p.setProperty('DOKUMEN', DriveApp.createFolder('PAJSK 2027 - DOKUMEN').getId());
+}
+
 /* ---------- jalankan sendiri dalam Apps Script ---------- */
-/** Sekali sahaja: cipta fail tetapan (logo, nama sekolah dan sebagainya). Tiada sheet disalin. */
+/** Cipta fail DATABASE, tab rekod dan folder dokumen jika belum ada. Selamat dijalankan semula. Tiada sheet disalin. */
 function pasang() {
   var p = PropertiesService.getScriptProperties();
   if (!p.getProperty('DATABASE')) {
@@ -296,6 +524,7 @@ function pasang() {
     p.setProperty('DATABASE', db.getId());
   }
   if (!p.getProperty('MOD')) p.setProperty('MOD', 'UJIAN');
+  pasangRekod_(p);
   semak();
 }
 /** Senaraikan masalah: tetapan kosong, nama tidak sepadan, guru tanpa ID. */

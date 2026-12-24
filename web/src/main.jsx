@@ -1,17 +1,15 @@
 import {useState,useEffect,useRef} from 'react';
 import {flushSync} from 'react-dom';
 import {createRoot} from 'react-dom/client';
-import {LayoutDashboard,CalendarDays,ClipboardCheck,Menu,Bell,MapPin,Clock,Flame,Users,Zap,CheckCircle2,CircleDashed,Save,ArrowRight,Lock,Trash2,RefreshCw,LogOut} from 'lucide-react';
+import {LayoutDashboard,CalendarDays,ClipboardCheck,Menu,Bell,MapPin,Clock,Flame,Users,Zap,CheckCircle2,CircleDashed,Save,ArrowRight,Lock,Trash2,RefreshCw,LogOut,Award} from 'lucide-react';
 import banner from './banner.jpg';
 import './gaya.css';
+import {BLN,HARI,tkh,papar,card,Kosong,Ralat} from './bantu.jsx';
+import Rekod from './rekod.jsx';
 import {api,sedia,CLIENT_ID,adaSesi,setSesi,bilaTamat} from './api.js';
 
 /* ---------- bantu ---------- */
-const BLN=['Jan','Feb','Mac','Apr','Mei','Jun','Jul','Ogos','Sep','Okt','Nov','Dis'],HARI=['Ahad','Isnin','Selasa','Rabu','Khamis','Jumaat','Sabtu'];
-const tkh=iso=>{const [y,m,d]=iso.split('-').map(Number);return {d,m:BLN[m-1],y,hari:HARI[new Date(Date.UTC(y,m-1,d)).getUTCDay()]}};
-const papar=iso=>{const t=tkh(iso);return t.d+' '+t.m+' '+t.y};
-const NAV=[['utama','Utama',LayoutDashboard],['takwim','Takwim',CalendarDays],['hadir','Kehadiran',ClipboardCheck]];
-const card='bg-white rounded-3xl border border-slate-200/80 shadow-xs';
+const NAV=[['utama','Utama',LayoutDashboard],['takwim','Takwim',CalendarDays],['hadir','Kehadiran',ClipboardCheck],['rekod','Rekod PAJSK',Award]];
 const calmUI=()=>window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const vt=fn=>{if(document.startViewTransition&&!calmUI())document.startViewTransition(()=>flushSync(fn));else fn()};
 function usePresence(value,ms=250){const [kept,setKept]=useState(value);
@@ -20,8 +18,6 @@ function usePresence(value,ms=250){const [kept,setKept]=useState(value);
 function Count({v}){const [x,setX]=useState(calmUI()?v:0);
  useEffect(()=>{if(calmUI()){setX(v);return}let id,t0;const step=t=>{t0??=t;const p=Math.min(1,(t-t0)/900);setX(Math.round(v*(1-Math.pow(1-p,3))));if(p<1)id=requestAnimationFrame(step)};id=requestAnimationFrame(step);return()=>cancelAnimationFrame(id)},[v]);return x}
 const ditanda=(k,w)=>k.murid.length>0&&k.murid.every(m=>m.hadir[w-1]!==null);
-const Kosong=({children})=> <div className={card+' p-8 text-center text-sm text-slate-500'}>{children}</div>;
-const Ralat=({children})=> <div role="alert" className="pop rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold p-3">{children}</div>;
 
 /* ---------- tetapan sekolah ---------- */
 const DEF={logo:'',nama:'Sekolah Tinta',kod:'BDAH003',tahun:'2027',moto:'Aktiviti Hari Ini, Pemimpin Masa Depan —',cogan:'Kokurikulum Membina Karakter, Melahirkan Generasi Hebat',gambar:''};
@@ -218,7 +214,7 @@ function App(){const [d,setD]=useState(null),[nota,setNota]=useState(''),[mula,s
    </header>
    {d.mod==='UJIAN'&&<div className="bg-[#FACC15] text-slate-950 text-[11px] font-black text-center px-3 py-1.5">MOD UJIAN: tarikh akan datang boleh ditanda. Padam rekod ujian selepas mencuba.</div>}
    <main className="vt-page max-w-[1280px] mx-auto px-3.5 md:px-8 py-4 md:py-6 pb-28 md:pb-10">
-    {tab==='utama'&&<Utama {...{d,buka,go}}/>}{tab==='takwim'&&<Takwim d={d}/>}{tab==='hadir'&&<Hadir {...{d,pilih,setPilih,draf,setDraf,ubah,muat:segarkan}}/>}{tab==='admin'&&d.guru.admin&&<Admin cfg={cfg} setCfg={setCfg} open={admin} setOpen={setAdmin}/>}
+    {tab==='utama'&&<Utama {...{d,buka,go}}/>}{tab==='takwim'&&<Takwim d={d}/>}{tab==='hadir'&&<Hadir {...{d,pilih,setPilih,draf,setDraf,ubah,muat:segarkan}}/>}{tab==='rekod'&&<Rekod d={d}/>}{tab==='admin'&&d.guru.admin&&<Admin cfg={cfg} setCfg={setCfg} open={admin} setOpen={setAdmin}/>}
    </main></div>
   {toast&&<div className="fixed z-50 bottom-24 md:bottom-6 inset-x-4 md:left-auto md:w-96"><Ralat>{toast}</Ralat></div>}
   <nav className="vt-bar md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 flex px-2 pt-1.5 pb-[max(6px,env(safe-area-inset-bottom))]">{[...NAV,['more','Lagi',Menu]].map(([id,l,I])=><button key={id} onClick={()=>id==='more'?setDrawer(true):go(id)} className="flex-1 flex flex-col items-center cursor-pointer"><span key={String(tab===id)} className={(tab===id?'bump ':'')+'p-1.5 rounded-xl '+(tab===id?'bg-blue-50 text-blue-600':'text-slate-400')}><I className="w-5 h-5"/></span><span className={'text-[10px] '+(tab===id?'font-black text-blue-900':'font-semibold text-slate-500')}>{l}</span></button>)}</nav>
