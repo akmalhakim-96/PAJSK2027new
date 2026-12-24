@@ -17,22 +17,31 @@ props.TELEGRAM_TOKEN=TOKEN;G.pasangTelegram();const kod=G.log.at(-1).split('star
 const mesej=(text,id=77,type='private')=>naik({message:{text,chat:{id,type}}});
 mesej('/start salah');mesej('/start '+kod,77,'group');naik({message:{text:'/start '+kod,chat:{id:66,type:'private'}}},'teka');naik({message:{text:'/start '+kod,chat:{id:66,type:'private'}}},'');assert(!props.TELEGRAM_CHAT);
 mesej('/start '+kod);assert.equal(props.TELEGRAM_CHAT,'77');mesej('/start '+kod,66);assert.equal(props.TELEGRAM_CHAT,'77');
-// makluman, orang lain ditolak, lulus semua
-hantar.length=0;let id=ex('Pengawas & PSS',M(0,'Pengawas'),M(1,'Pengawas PSS'));assert.equal(hantar.length,1);assert.match(hantar[0][1].text,/MURID SATU[\s\S]*markah 7[\s\S]*⚠️/);
-tekan('L:'+id+':0',66);assert.equal(hantar.length,0);assert.equal(status(id)[0][0],'MENUNGGU');
-let r=tekan('L:'+id+':0');assert.equal(r.nota,'2 rekod diluluskan.');assert.match(r.b.text,/Selesai/);assert.deepEqual(status(id),[['LULUS','7','','ADMIN (Telegram)'],['LULUS','6','','ADMIN (Telegram)']]);
-assert.match(tekan('S:'+id+':0:0').nota,/sudah diputuskan/);assert.equal(status(id)[0][0],'LULUS');
-// tolak dengan sebab, markah belum ada, satu-satu
-id=ex('Jawatan Lain',M(0,'Raja'),M(1,'Ketua Kelas'),M(2,'Bendahari'));r=tekan('L:'+id+':0');assert.match(r.nota,/tanpa markah/);assert.equal(status(id).filter(x=>x[0]!=='MENUNGGU').length,0);assert.equal(r.b.reply_markup.inline_keyboard.length,4);
-assert.match(tekan('P:'+id+':1').b.reply_markup.inline_keyboard[0][0].text,/Lulus/);assert.match(tekan('L:'+id+':1').b.text,/Pilih markah/);tekan('M:'+id+':1:4');
-r=tekan('T:'+id+':2');assert.equal(r.b.reply_markup.inline_keyboard.length,5);assert.equal(status(id)[1][0],'MENUNGGU');tekan('S:'+id+':2:1');
+const butang=b=>b.reply_markup.inline_keyboard.flat(),ada=(b,t)=>butang(b).find(x=>x.text.includes(t));
+// makluman, orang lain ditolak, tiada lulus semua
+hantar.length=0;let id=ex('Pengawas & PSS',M(0,'Pengawas'),M(1,'Pengawas PSS'));assert.equal(hantar.length,1);assert.match(hantar[0][1].text,/2 daripada 2[\s\S]*MURID SATU[\s\S]*markah 7[\s\S]*⚠️/);
+assert(!ada(hantar[0][1],'Lulus')&&!ada(hantar[0][1],'Tolak'));assert.equal(ada(hantar[0][1],'Semak satu-satu').callback_data,'P:'+id+':1');
+tekan('L:'+id+':1',66);assert.equal(hantar.length,0);assert.equal(status(id)[0][0],'MENUNGGU');
+for(const x of ['L:'+id+':0','L:'+id,'S:'+id+':0:0','T:'+id+':0','M:'+id+':0:5'])assert.match(tekan(x).nota,/satu-satu/);assert(status(id).every(x=>x[0]==='MENUNGGU'));
+let r=tekan('P:'+id+':1');assert.match(r.b.text,/MURID SATU/);assert(!/MURID DUA/.test(r.b.text));assert.match(r.b.text,/Tiada dokumen untuk/);assert.equal(ada(r.b,'Langkau').callback_data,'P:'+id+':2');
+r=tekan('L:'+id+':1');assert.equal(r.nota,'MURID SATU diluluskan.');assert.match(r.b.text,/1 daripada 2[\s\S]*MURID DUA/);assert.equal(ada(r.b,'Lulus').callback_data,'L:'+id+':2');assert(!ada(r.b,'Langkau'));
+assert.match(tekan('L:'+id+':1').nota,/sudah diputuskan/);
+r=tekan('L:'+id+':2');assert.match(r.b.text,/Selesai/);assert.deepEqual(status(id),[['LULUS','7','','ADMIN (Telegram)'],['LULUS','6','','ADMIN (Telegram)']]);
+assert.match(tekan('S:'+id+':1:0').nota,/sudah diputuskan/);assert.equal(status(id)[0][0],'LULUS');
+// tolak dengan sebab, markah belum ada, langkau
+id=ex('Jawatan Lain',M(0,'Raja'),M(1,'Ketua Kelas'),M(2,'Bendahari'));assert.match(tekan('L:'+id+':1').b.text,/Pilih markah/);assert.equal(status(id)[0][0],'MENUNGGU');tekan('M:'+id+':1:4');
+r=tekan('T:'+id+':2');assert.equal(r.b.reply_markup.inline_keyboard.length,5);assert.equal(status(id)[1][0],'MENUNGGU');r=tekan('S:'+id+':2:1');assert.match(r.b.text,/MURID TIGA/);
 assert.deepEqual(status(id).map(x=>x.slice(0,3)),[['LULUS','4',''],['DITOLAK','5','Surat BSKK tiada atau tidak sepadan dengan program.'],['MENUNGGU','5','']]);
-for(const x of ['M:'+id+':3:99','S:'+id+':3:9','Z:'+id+':3','L','M:'+id+':0:5',''])tekan(x);assert.equal(status(id)[2][0],'MENUNGGU');
-tekan('S:'+id+':0:3');assert.equal(status(id)[2][0],'DITOLAK');
-// dokumen ialah pautan Drive, banyak murid
-hantar.length=0;const pdf=Buffer.from('%PDF-1.4').toString('base64');api('hantar',{kategori:'Unit Beruniform',kumpulan:'PENGAKAP MUDA',baris:[{nama:'MURID SATU',kelas:'4 MOTI',program:'Kembara',peringkat:'Sekolah',pencapaian:'Penyertaan'}],tarikh:'2027-04-02',tempat:'A',penganjur:'B',dokumen:[{jenis:'Sijil penyertaan',nama:'a.pdf',data:pdf}]});
-assert(hantar[0][1].reply_markup.inline_keyboard.some(x=>x[0].url?.startsWith('https://drive.google.com/file/d/')));assert.match(hantar[0][1].text,/02\/04\/2027/);
-hantar.length=0;ex('Jawatan Lain',...Array.from({length:150},(_,i)=>M(2,'Peranan sangat panjang untuk ujian had mesej '+i)));assert.match(hantar[0][1].text,/dan 130 lagi/);
+for(const x of ['M:'+id+':3:99','S:'+id+':3:9','Z:'+id+':3','L',''])tekan(x);assert.equal(status(id)[2][0],'MENUNGGU');
+tekan('S:'+id+':3:3');assert.equal(status(id)[2][0],'DITOLAK');
+// dokumen murid muncul bersama murid itu sahaja; surat bersama ditanda
+{const pdf=Buffer.from('%PDF-1.4').toString('base64'),mu=(jenis,no)=>({id:api('muatDokumen',{jenis,nama:'a'+no+'.pdf',data:pdf}).id,no}),br=(nama,kelas)=>({nama,kelas,program:'Kembara',peringkat:'Daerah',pencapaian:'Penyertaan'}),dokumen=[mu('Sijil penyertaan',1),mu('Sijil penyertaan',2),mu('Surat BSKK',0)];
+ hantar.length=0;id=api('hantar',{kategori:'Unit Beruniform',kumpulan:'PENGAKAP MUDA',baris:[br('MURID SATU','4 MOTI'),br('MURID DUA','5 GIGIH')],tarikh:'2027-04-02',tempat:'A',penganjur:'B',dokumen}).id;
+ const u=b=>butang(b).filter(x=>x.url?.includes('drive.google')).map(x=>x.url.split('/d/')[1].split('/')[0]).sort(),i=dokumen.map(x=>x.id);
+ assert.deepEqual(u(hantar[0][1]),[i[2]]);assert.match(hantar[0][1].text,/02\/04\/2027/);r=tekan('P:'+id+':1');assert.deepEqual(u(r.b),[i[0],i[2]].sort());r=tekan('L:'+id+':1');assert.deepEqual(u(r.b),[i[1],i[2]].sort());assert(ada(r.b,'(semua murid)'));}
+// seorang murid: terus kepada butang keputusan
+hantar.length=0;ex('Jawatan Lain',M(1,'Setiausaha'));assert(ada(hantar[0][1],'Lulus')&&!ada(hantar[0][1],'Senarai'));
+hantar.length=0;id=ex('Jawatan Lain',...Array.from({length:150},(_,i)=>M(2,'Peranan sangat panjang untuk ujian had mesej '+i)));assert.match(hantar[0][1].text,/dan 130 lagi/);assert.equal(ada(tekan('P:'+id+':150').b,'Langkau').callback_data,'P:'+id+':1');
 // Telegram rosak: rekod tetap disimpan, token tidak masuk log
 assert.deepEqual(G.ralat.filter(x=>!/tidak sah/.test(x)),[]);rosak=true;id=ex('Jawatan Lain',M(1,'Ketua Dorm'));assert.equal(status(id)[0][0],'MENUNGGU');assert.match(G.ralat.at(-1),/\*\*\*/);assert(!G.ralat.join().includes(TOKEN));
 console.log('Telegram: semua ujian lulus');

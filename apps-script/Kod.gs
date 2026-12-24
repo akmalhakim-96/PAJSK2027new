@@ -38,7 +38,7 @@ function doPost(e) {
     if (b.aksi === 'tetapan') return jawab_({ ok: true, data: bacaTetapan_() });
     if (b.aksi === 'masuk') return jawab_({ ok: true, data: masuk_(d.token) });
     var guru = sesi_(b.sesi);
-    var aksi = { mula: mula_, simpan: simpan_, padam: padam_, admin: admin_, simpanTetapan: simpanTetapan_, keluar: keluar_, semakFail: semakFail_, hantar: hantar_, rekod: rekod_, dokumen: dokumen_, putus: putus_ };
+    var aksi = { mula: mula_, simpan: simpan_, padam: padam_, admin: admin_, simpanTetapan: simpanTetapan_, keluar: keluar_, semakFail: semakFail_, muatDokumen: muatDokumen_, hantar: hantar_, rekod: rekod_, dokumen: dokumen_, putus: putus_ };
     if (!Object.prototype.hasOwnProperty.call(aksi, b.aksi)) throw ralat_('Permintaan tidak dikenali.');
     return jawab_({ ok: true, data: aksi[b.aksi](guru, d, b.sesi) });
   } catch (x) {
@@ -393,8 +393,10 @@ function semakBaris_(d) {
 }
 function kunciRekod_(kategori, kumpulan, o) { return [kategori, kumpulan, kunciMurid_(o.nama, o.kelas), kemas_(o.program), kemas_(o.peringkat), kemas_(o.pencapaian), kemas_(o.jawatan)].join('~'); }
 function perluBskk_(d, baris) { return d.kategori !== EKSTRA && d.kumpulan !== MSSD && baris.some(function (r) { return r.peringkat !== 'Sekolah'; }); }
+function sudahHantar_(sh) { var s = {}; bacaRekod_(sh).forEach(function (r) { if (r.status !== 'DITOLAK') s[kunciRekod_(r.kategori, r.kumpulan, r)] = true; }); return s; }
 function semakFail_(guru, d) {
-  semakKumpulan_(guru, d); var b = semakBaris_(d);
+  semakKumpulan_(guru, d); var b = semakBaris_(d), sedia = sudahHantar_(tabRekod_());
+  b.forEach(function (r) { if (r.hasil !== 'salah' && sedia[kunciRekod_(d.kategori, d.kumpulan, r)]) { r.hasil = 'salah'; r.nota = 'Rekod ini sudah pernah dihantar.'; } });
   return { bskk: perluBskk_(d, b), baris: b.map(function (r) { return { no: r.no, nama: r.nama, kelas: r.kelas, program: r.program, peringkat: r.peringkat, pencapaian: r.pencapaian, jawatan: r.jawatan, hasil: r.hasil, nota: r.nota }; }) };
 }
 
@@ -407,7 +409,7 @@ function bacaRekod_(sh) {
   if (sh.getLastRow() < 2) return [];
   return sh.getRange(2, 1, sh.getLastRow() - 1, MEDAN.length).getDisplayValues().map(function (r, i) {
     var o = { baris: i + 2 }; MEDAN.forEach(function (m, k) { o[m] = r[k]; });
-    o.dokumen = o.dokumen.split('\n').filter(Boolean).map(function (x) { var p = x.split(' | '); return { jenis: p[0], nama: p[1], id: (String(p[2]).match(/\/d\/([\w-]+)/) || [])[1] }; });
+    o.dokumen = o.dokumen.split('\n').filter(Boolean).map(function (x) { var p = x.split(' | '); return { jenis: p[0], nama: p[1], id: (String(p[2]).match(/\/d\/([\w-]+)/) || [])[1], bersama: p[3] === 'bersama' }; });
     return o;
   }).filter(function (o) { return o.id; });
 }
@@ -420,38 +422,53 @@ function fail_(x) {
   if (!jenis) throw ralat_('Dokumen mesti PDF, JPG atau PNG.');
   return { jenis: x.jenis, bait: bait, mime: jenis[0], nama: (teks_(x.nama, 80).replace(/\.[a-z0-9]{1,5}$/i, '') || 'dokumen') + jenis[1] };
 }
+/** Satu fail setiap panggilan, supaya 50 sijil tidak melebihi had saiz. Fail diikat kepada murid semasa hantar_. */
+function muatDokumen_(guru, d) {
+  if (String(d && d.data || '').length > 7 * 1024 * 1024) throw ralat_('Dokumen melebihi 5 MB.');
+  var x = fail_(d), folder = sifat_('DOKUMEN');
+  if (!folder) throw ralat_('Folder dokumen belum dipasang. Admin perlu jalankan pasang() dalam Apps Script.');
+  var id = DriveApp.getFolderById(folder).createFile(Utilities.newBlob(x.bait, x.mime, [x.jenis, teks_(d.murid, 80), x.nama].filter(Boolean).join(' - '))).getId();
+  CacheService.getScriptCache().put('muat:' + id, JSON.stringify({ emel: guru.emel, jenis: x.jenis, nama: x.nama }), 21600);
+  return { id: id };
+}
+/** no 0 = surat untuk semua murid; selain itu nombor baris murid. Hanya fail yang dimuat naik oleh cikgu itu sendiri diterima. */
+function ikatDokumen_(guru, dok, bil) {
+  var c = CacheService.getScriptCache(), sudah = {};
+  if (dok.length > 600) throw ralat_('Terlalu banyak dokumen.');
+  return dok.map(function (x) {
+    var no = x && x.no, m = x && typeof x.id === 'string' && !sudah[x.id] ? JSON.parse(c.get('muat:' + x.id) || 'null') : null;
+    if (!m || m.emel !== guru.emel) throw ralat_('Dokumen perlu dimuat naik semula. Tekan Hantar sekali lagi.', 'DOKUMEN');
+    if (typeof no !== 'number' || no % 1 || no < 0 || no > bil) throw ralat_('Dokumen tidak sah.');
+    if (!no && m.jenis.indexOf('Sijil') === 0) throw ralat_('Sijil mesti dimuat naik untuk setiap murid.');
+    sudah[x.id] = true;
+    return { id: x.id, no: no, jenis: m.jenis, nama: m.nama };
+  });
+}
 function hantar_(guru, d) {
   semakKumpulan_(guru, d);
   var baris = semakBaris_(d), dok = Array.isArray(d.dokumen) ? d.dokumen : [], ekstra = d.kategori === EKSTRA;
   if (baris.some(function (r) { return r.hasil === 'salah'; })) throw ralat_('Ada baris yang perlu dibetulkan. Muat naik semula fail Excel.');
   var tarikh = ekstra ? '' : String(d.tarikh || ''), tempat = ekstra ? '' : teks_(d.tempat), penganjur = ekstra ? '' : teks_(d.penganjur);
   if (!ekstra && (!/^\d{4}-\d{2}-\d{2}$/.test(tarikh) || !tempat || !penganjur)) throw ralat_('Isi tarikh, tempat dan penganjur.');
-  if (dok.length > 10) throw ralat_('Had 10 dokumen untuk satu hantaran.');
-  var saiz = dok.reduce(function (n, x) { return n + String(x && x.data || '').length; }, 0);
-  if (saiz > 20 * 1024 * 1024) throw ralat_('Jumlah dokumen melebihi 15 MB.');
-  var fail = dok.map(fail_), ada = function (j) { return fail.some(function (f) { return f.jenis === j; }); };
-  if (!ekstra && !ada('Sijil penyertaan')) throw ralat_('Sijil penyertaan wajib.');
-  if (perluBskk_(d, baris) && !ada('Surat BSKK')) throw ralat_('Surat BSKK wajib untuk aktiviti luar.');
-  var sh = tabRekod_(), folder = sifat_('DOKUMEN');
-  if (fail.length && !folder) throw ralat_('Folder dokumen belum dipasang. Admin perlu jalankan pasang() dalam Apps Script.');
-  var id = 'H' + Utilities.getUuid().replace(/-/g, '').slice(0, 10).toUpperCase(), cipta = [];
-  try {
-    var baru = berkunci_(function () {
-      var sedia = {}; bacaRekod_(sh).forEach(function (r) { if (r.status !== 'DITOLAK') sedia[kunciRekod_(r.kategori, r.kumpulan, r)] = true; });
-      var ulang = baris.filter(function (r) { return sedia[kunciRekod_(d.kategori, d.kumpulan, r)]; });
-      if (ulang.length) throw ralat_('Sudah pernah dihantar: ' + ulang.slice(0, 5).map(function (r) { return r.nama; }).join(', ') + (ulang.length > 5 ? ' dan ' + (ulang.length - 5) + ' lagi' : '') + '. Buang baris itu dan cuba semula.');
-      var f = fail.length ? DriveApp.getFolderById(folder) : null;
-      var pautan = fail.map(function (x) { var y = f.createFile(Utilities.newBlob(x.bait, x.mime, id + ' - ' + x.jenis + ' - ' + x.nama)); cipta.push(y); return [x.jenis, x.nama, 'https://drive.google.com/file/d/' + y.getId() + '/view'].join(' | '); }).join('\n');
-      var nilai = baris.map(function (r) {
-        var o = { id: id, no: r.no, status: 'MENUNGGU', masa: masa_(), guru: teks_(guru.nama), emel: guru.emel, kategori: d.kategori, kumpulan: d.kumpulan, idMurid: teks_(r.idMurid), nama: r.nama, kelas: r.kelas, program: r.program, tarikh: tarikh, tempat: tempat, penganjur: penganjur, peringkat: r.peringkat, pencapaian: r.pencapaian, jawatan: r.jawatan, skor: r.skor, nota: r.nota, dokumen: pautan };
-        return MEDAN.map(function (m) { return o[m] === undefined ? '' : String(o[m]); });
-      });
-      var mula = sh.getLastRow() + 1, kurang = mula + nilai.length - 1 - sh.getMaxRows();
-      if (kurang > 0) sh.insertRowsAfter(sh.getMaxRows(), kurang);
-      sh.getRange(mula, 1, nilai.length, MEDAN.length).setNumberFormat('@').setValues(nilai);
-      return nilai.length;
+  var fail = ikatDokumen_(guru, dok, baris.length), ada = function (j, no) { return fail.some(function (f) { return f.jenis === j && f.no === no; }); };
+  if (!ekstra) { var tiada = baris.filter(function (r) { return !ada('Sijil penyertaan', r.no); }); if (tiada.length) throw ralat_('Sijil penyertaan wajib untuk ' + tiada[0].nama + (tiada.length > 1 ? ' dan ' + (tiada.length - 1) + ' lagi' : '') + '.'); }
+  if (perluBskk_(d, baris) && !ada('Surat BSKK', 0)) throw ralat_('Surat BSKK wajib untuk aktiviti luar.');
+  var sh = tabRekod_(), id = 'H' + Utilities.getUuid().replace(/-/g, '').slice(0, 10).toUpperCase();
+  var baru = berkunci_(function () {
+    var sedia = sudahHantar_(sh);
+    var ulang = baris.filter(function (r) { return sedia[kunciRekod_(d.kategori, d.kumpulan, r)]; });
+    if (ulang.length) throw ralat_('Sudah pernah dihantar: ' + ulang.slice(0, 5).map(function (r) { return r.nama; }).join(', ') + (ulang.length > 5 ? ' dan ' + (ulang.length - 5) + ' lagi' : '') + '. Buang baris itu dan cuba semula.');
+    var pautan = function (no) { return fail.filter(function (x) { return x.no === no || !x.no; }).map(function (x) { return [x.jenis, x.nama, 'https://drive.google.com/file/d/' + x.id + '/view'].concat(x.no ? [] : ['bersama']).join(' | '); }).join('\n'); };
+    var nilai = baris.map(function (r) {
+      var o = { id: id, no: r.no, status: 'MENUNGGU', masa: masa_(), guru: teks_(guru.nama), emel: guru.emel, kategori: d.kategori, kumpulan: d.kumpulan, idMurid: teks_(r.idMurid), nama: r.nama, kelas: r.kelas, program: r.program, tarikh: tarikh, tempat: tempat, penganjur: penganjur, peringkat: r.peringkat, pencapaian: r.pencapaian, jawatan: r.jawatan, skor: r.skor, nota: r.nota, dokumen: pautan(r.no) };
+      return MEDAN.map(function (m) { return o[m] === undefined ? '' : String(o[m]); });
     });
-  } catch (x) { cipta.forEach(function (f) { try { f.setTrashed(true); } catch (e) { console.error(e); } }); throw x; }
+    var mula = sh.getLastRow() + 1, kurang = mula + nilai.length - 1 - sh.getMaxRows();
+    if (kurang > 0) sh.insertRowsAfter(sh.getMaxRows(), kurang);
+    sh.getRange(mula, 1, nilai.length, MEDAN.length).setNumberFormat('@').setValues(nilai);
+    return nilai.length;
+  });
+  var c = CacheService.getScriptCache(); fail.forEach(function (x) { c.remove('muat:' + x.id); });
   maklumTg_(id);
   return { id: id, baris: baru };
 }
@@ -539,30 +556,35 @@ function tg_(kaedah, isi) {
   return r.result;
 }
 function butirRekod_(r) { return r.jawatan || [r.pencapaian, r.peringkat].filter(Boolean).join(', '); }
-/** Teks dan butang mengikut keadaan semasa dalam REKOD. mod: '' | 'pilih' | 'murid' | 'sebab' | 'markah'; no 0 = semua. */
+/** Murid menunggu selepas nombor ini; kembali ke awal jika sudah habis. */
+function seterusnya_(tunggu, no) { var r = tunggu.filter(function (x) { return Number(x.no) > no; })[0] || tunggu[0]; return r ? Number(r.no) : 0; }
+/** Teks dan butang mengikut keadaan semasa dalam REKOD. mod: '' | 'murid' | 'sebab' | 'markah'. Keputusan sentiasa untuk seorang murid. */
 function paparTg_(id, mod, no) {
   var b = bacaRekod_(tabRekod_()).filter(function (r) { return r.id === id; }), a = b[0];
   if (!a) return { text: 'Rekod ini sudah tiada dalam sheet.', reply_markup: { inline_keyboard: [] } };
   var tunggu = b.filter(function (r) { return r.status === 'MENUNGGU'; }), ekstra = a.kategori === EKSTRA, ikon = { MENUNGGU: '⏳', LULUS: '✅', DITOLAK: '❌' };
+  if (!mod && b.length === 1 && tunggu.length) { mod = 'murid'; no = Number(a.no); }
   var satu = no ? tunggu.filter(function (r) { return Number(r.no) === no; })[0] : null;
-  if (no && !satu || !tunggu.length) mod = '';
-  var teks = [(tunggu.length ? '📋 Menunggu kelulusan' : '✔️ Selesai') + '\n' + (ekstra ? a.kumpulan : a.program), [ekstra ? '' : a.kumpulan, 'oleh ' + a.guru].filter(Boolean).join(' · ')];
+  if (!satu) mod = '';
+  var teks = [(tunggu.length ? '📋 Menunggu kelulusan' + (b.length > 1 ? ' (' + tunggu.length + ' daripada ' + b.length + ' murid)' : '') : '✔️ Selesai') + '\n' + (ekstra ? a.kumpulan : a.program), [ekstra ? '' : a.kumpulan, 'oleh ' + a.guru].filter(Boolean).join(' · ')];
   if (a.tarikh) teks.push([a.tarikh.split('-').reverse().join('/'), a.tempat, a.penganjur].join(' · '));
   teks.push('');
   (mod && satu ? [satu] : b.slice(0, HAD_TG)).forEach(function (r) {
     teks.push(ikon[r.status] + ' ' + r.no + '. ' + r.nama + ' (' + r.kelas + ')\n     ' + butirRekod_(r) + (ekstra && r.status !== 'DITOLAK' ? ' · markah ' + (r.skor || 'belum ada') : '') + (r.status === 'MENUNGGU' && r.nota ? '\n     ⚠️ ' + r.nota : '') + (r.sebab ? '\n     Sebab: ' + r.sebab : ''));
   });
   if (!(mod && satu) && b.length > HAD_TG) teks.push('… dan ' + (b.length - HAD_TG) + ' lagi. Buka web untuk senarai penuh.');
-  var d = function (t, x) { return { text: t, callback_data: x }; }, n = no || 0, kembali = [d('« Kembali', 'B:' + id)], k = [];
-  if (mod === 'sebab') { teks.push('', 'Pilih sebab ditolak' + (satu ? ':' : ' untuk ' + tunggu.length + ' murid:')); k = SEBAB.map(function (s, i) { return [d(s[0], 'S:' + id + ':' + n + ':' + i)]; }).concat([kembali]); }
+  var d = function (t, x) { return { text: t, callback_data: x }; }, n = no || 0, kembali = [d('« Kembali', 'P:' + id + ':' + n)], k = [];
+  var buka = function (v) { v.forEach(function (x) { if (x.id) k.push([{ text: '📄 ' + x.jenis + (x.bersama && b.length > 1 ? ' (semua murid)' : ''), url: 'https://drive.google.com/file/d/' + x.id + '/view' }]); }); };
+  if (mod === 'sebab') { teks.push('', 'Pilih sebab ditolak:'); k = SEBAB.map(function (s, i) { return [d(s[0], 'S:' + id + ':' + n + ':' + i)]; }).concat([kembali]); }
   else if (mod === 'markah') { teks.push('', 'Pilih markah untuk luluskan:'); [[10, 9, 8, 7, 6], [5, 4, 3, 2, 1]].forEach(function (x) { k.push(x.map(function (m) { return d(String(m), 'M:' + id + ':' + n + ':' + m); })); }); k.push(kembali); }
-  else if (mod === 'murid') { k = [[d('✅ Lulus', 'L:' + id + ':' + n), d('❌ Tolak', 'T:' + id + ':' + n)]]; if (ekstra) k.push([d('Tukar markah', 'K:' + id + ':' + n)]); k.push(kembali); }
-  else if (mod === 'pilih') { k = tunggu.map(function (r) { return [d(r.no + '. ' + r.nama.slice(0, 40), 'P:' + id + ':' + r.no)]; }).concat([kembali]); }
+  else if (mod === 'murid') {
+    if (!satu.dokumen.some(function (x) { return !x.bersama; })) teks.push('', 'Tiada dokumen untuk murid ini.');
+    buka(satu.dokumen); k.push([d('✅ Lulus', 'L:' + id + ':' + n), d('❌ Tolak', 'T:' + id + ':' + n)]); if (ekstra) k.push([d('Tukar markah', 'K:' + id + ':' + n)]);
+    if (b.length > 1) k.push([d('« Senarai', 'B:' + id)].concat(tunggu.length > 1 ? [d('Langkau »', 'P:' + id + ':' + seterusnya_(tunggu, n))] : []));
+  }
   else {
-    if (tunggu.length === 1) { var u = Number(tunggu[0].no); k.push([d('✅ Lulus', 'L:' + id + ':' + u), d('❌ Tolak', 'T:' + id + ':' + u)]); if (ekstra) k.push([d('Tukar markah', 'K:' + id + ':' + u)]); }
-    else if (tunggu.length) { k.push([d('✅ Lulus semua', 'L:' + id + ':0'), d('❌ Tolak semua', 'T:' + id + ':0')]); if (tunggu.length <= HAD_TG) k.push([d('Pilih satu-satu', 'P:' + id + ':0')]); }
-    a.dokumen.forEach(function (x) { if (x.id) k.push([{ text: '📄 ' + x.jenis, url: 'https://drive.google.com/file/d/' + x.id + '/view' }]); });
-    k.push([{ text: '🌐 Buka web', url: WEB }]);
+    if (tunggu.length) k.push([d('▶️ Semak satu-satu (' + tunggu.length + ')', 'P:' + id + ':' + tunggu[0].no)]);
+    buka(a.dokumen.filter(function (x) { return x.bersama; })); k.push([{ text: '🌐 Buka web', url: WEB }]);
   }
   return { text: teks.join('\n').slice(0, 4000), reply_markup: { inline_keyboard: k } };
 }
@@ -585,23 +607,27 @@ function terimaTg_(u) {
   if (!q || !q.message || !chat || String(q.from.id) !== chat || String(q.message.chat.id) !== chat) return;
   var p = String(q.data || '').split(':'), id = p[1], no = Number(p[2] || 0), mod = '', nota = '';
   try {
-    var keputusan = null, sasar = function () { return bacaRekod_(tabRekod_()).filter(function (r) { return r.id === id && r.status === 'MENUNGGU' && (!no || Number(r.no) === no); }); };
-    if (p[0] === 'P') mod = no ? 'murid' : 'pilih';
+    var menunggu = function () { return bacaRekod_(tabRekod_()).filter(function (r) { return r.id === id && r.status === 'MENUNGGU'; }); };
+    var keputusan = null, sasar = function () { return menunggu().filter(function (r) { return Number(r.no) === no; }); };
+    // Tiada keputusan untuk semua sekali: setiap butang mesti membawa nombor murid
+    if (!no) { if (p[0] !== 'B') nota = 'Semak murid satu-satu.'; }
+    else if (p[0] === 'P') mod = 'murid';
     else if (p[0] === 'T') mod = 'sebab';
-    else if (p[0] === 'K' && no) mod = 'markah';
+    else if (p[0] === 'K') mod = 'markah';
     else if (p[0] === 'L') {
-      var s = sasar(), tiada = s.filter(function (r) { return r.kategori === EKSTRA && !r.skor; });
-      if (tiada.length) { mod = no ? 'markah' : s.length > HAD_TG ? '' : 'pilih'; nota = 'Ada jawatan tanpa markah. Pilih markah dahulu' + (mod ? '.' : ' di web.'); }
+      var s = sasar();
+      if (s[0] && s[0].kategori === EKSTRA && !s[0].skor) { mod = 'markah'; nota = 'Jawatan ini tiada markah. Pilih markah dahulu.'; }
       else keputusan = s.map(function (r) { return { no: r.no, lulus: true }; });
     }
-    else if (p[0] === 'M' && no) keputusan = sasar().map(function (r) { return { no: r.no, lulus: true, skor: Number(p[3]) }; });
+    else if (p[0] === 'M') keputusan = sasar().map(function (r) { return { no: r.no, lulus: true, skor: Number(p[3]) }; });
     else if (p[0] === 'S' && SEBAB[Number(p[3])]) keputusan = sasar().map(function (r) { return { no: r.no, lulus: false, sebab: SEBAB[Number(p[3])][1] }; });
     if (keputusan) {
       if (!keputusan.length) throw ralat_('Rekod ini sudah diputuskan.');
       var g = cariGuru_(sifat_('ADMIN_EMEL').split(',')[0]);
       if (!g.admin) throw ralat_('Akaun ini bukan admin.');
-      g.nama += ' (Telegram)'; putus_(g, { id: id, keputusan: keputusan });
-      nota = keputusan.length + ' rekod ' + (keputusan[0].lulus ? 'diluluskan.' : 'ditolak.');
+      var nama = sasar()[0].nama; g.nama += ' (Telegram)'; putus_(g, { id: id, keputusan: keputusan });
+      nota = nama + (keputusan[0].lulus ? ' diluluskan.' : ' ditolak.');
+      no = seterusnya_(menunggu(), no); mod = no ? 'murid' : '';
     }
   } catch (x) { if (!x.awam) console.error(String(x && x.message || x)); nota = x.awam ? x.message : 'Ada masalah. Cuba sekali lagi.'; mod = ''; }
   try { tg_('answerCallbackQuery', { callback_query_id: q.id, text: nota.slice(0, 190) }); } catch (x) { console.error(x.message); }
