@@ -6,6 +6,7 @@
  *   CLIENT_ID       ID klien Google (berakhir .apps.googleusercontent.com)
  *   ADMIN_EMEL      emel admin, pisahkan dengan koma jika lebih daripada satu
  *   ADMIN_PASSWORD  kata laluan webmaster (jangan tulis dalam kod ini)
+ *   TELEGRAM_TOKEN  token bot daripada @BotFather (jangan tulis dalam kod ini)
  * Kemudian jalankan fungsi pasang() sekali.
  */
 var RASMI = {
@@ -26,6 +27,11 @@ var KUNCI_TETAPAN = ['logo', 'nama', 'kod', 'tahun', 'moto', 'cogan', 'gambar'];
 function doGet() { return jawab_({ ok: true, sistem: 'PAJSK 2027' }); }
 
 function doPost(e) {
+  if (e.parameter && e.parameter.tg !== undefined) {
+    // HtmlService membalas 200 terus. ContentService membalas 302, dan Telegram akan menghantar semula tanpa henti.
+    try { if (sifat_('TELEGRAM_RAHSIA') && e.parameter.tg === sifat_('TELEGRAM_RAHSIA')) terimaTg_(JSON.parse(e.postData.contents)); } catch (x) { console.error(String(x && x.message || x)); }
+    return HtmlService.createHtmlOutput('ok');
+  }
   try {
     var b = JSON.parse(e.postData.contents);
     var d = b.data || {};
@@ -445,8 +451,9 @@ function hantar_(guru, d) {
       sh.getRange(mula, 1, nilai.length, MEDAN.length).setNumberFormat('@').setValues(nilai);
       return nilai.length;
     });
-    return { id: id, baris: baru };
   } catch (x) { cipta.forEach(function (f) { try { f.setTrashed(true); } catch (e) { console.error(e); } }); throw x; }
+  maklumTg_(id);
+  return { id: id, baris: baru };
 }
 
 /** Cikgu nampak hantaran sendiri dan rekod LULUS murid dalam kumpulannya. Admin nampak semua. */
@@ -473,7 +480,7 @@ function dokumen_(guru, d) {
   var b = DriveApp.getFileById(d.id).getBlob();
   return { mime: b.getContentType(), data: Utilities.base64Encode(b.getBytes()) };
 }
-/** Satu pintu untuk lulus atau tolak. Telegram akan guna fungsi yang sama. */
+/** Satu pintu untuk lulus atau tolak, daripada web dan Telegram. */
 function putus_(guru, d) {
   if (!guru.admin) throw ralat_('Akaun ini bukan admin.');
   if (!Array.isArray(d.keputusan) || !d.keputusan.length) throw ralat_('Tiada keputusan dipilih.');
@@ -512,6 +519,108 @@ function pasangRekod_(p) {
     if (n !== 'REKOD') sh.getRange(2, 1).setFormula('=IFERROR(FILTER(REKOD!A2:' + huruf_(LAJUR_REKOD.length - 1) + ',REKOD!C2:C="' + n + '"),"")');
   });
   if (!p.getProperty('DOKUMEN')) p.setProperty('DOKUMEN', DriveApp.createFolder('PAJSK 2027 - DOKUMEN').getId());
+}
+
+/* ---------- Telegram: kelulusan dari telefon ---------- */
+var WEB = 'https://akmalhakim-96.github.io/PAJSK2027new/';
+var API = 'https://script.google.com/macros/s/AKfycbwv8Y7ss8ZAGtNlOgEUyFb29d4pB9cLPXdtE8Qf3ooFReKFl6lf7KUCZ4CXvzJB8Ww6WQ/exec';
+/** Sama seperti dropdown di web: [butang, ayat penuh]. */
+var SEBAB = [
+  ['Sijil tidak jelas', 'Sijil tidak jelas atau tidak lengkap.'], ['BSKK tiada / tak sepadan', 'Surat BSKK tiada atau tidak sepadan dengan program.'],
+  ['Maklumat tidak tepat', 'Maklumat murid, peringkat atau pencapaian tidak tepat.'], ['Tidak menepati syarat', 'Tidak menepati syarat PAJSK.']
+];
+var HAD_TG = 20;
+/** Token tidak pernah masuk ke dalam log: alamat URL yang gagal boleh mengandunginya. */
+function tg_(kaedah, isi) {
+  var token = sifat_('TELEGRAM_TOKEN'), r;
+  try { r = JSON.parse(UrlFetchApp.fetch('https://api.telegram.org/bot' + token + '/' + kaedah, { method: 'post', contentType: 'application/json', payload: JSON.stringify(isi || {}), muteHttpExceptions: true }).getContentText()); }
+  catch (x) { throw new Error('Telegram ' + kaedah + ': ' + String(x && x.message || x).split(token).join('***')); }
+  if (!r.ok) throw new Error('Telegram ' + kaedah + ': ' + r.description);
+  return r.result;
+}
+function butirRekod_(r) { return r.jawatan || [r.pencapaian, r.peringkat].filter(Boolean).join(', '); }
+/** Teks dan butang mengikut keadaan semasa dalam REKOD. mod: '' | 'pilih' | 'murid' | 'sebab' | 'markah'; no 0 = semua. */
+function paparTg_(id, mod, no) {
+  var b = bacaRekod_(tabRekod_()).filter(function (r) { return r.id === id; }), a = b[0];
+  if (!a) return { text: 'Rekod ini sudah tiada dalam sheet.', reply_markup: { inline_keyboard: [] } };
+  var tunggu = b.filter(function (r) { return r.status === 'MENUNGGU'; }), ekstra = a.kategori === EKSTRA, ikon = { MENUNGGU: '⏳', LULUS: '✅', DITOLAK: '❌' };
+  var satu = no ? tunggu.filter(function (r) { return Number(r.no) === no; })[0] : null;
+  if (no && !satu || !tunggu.length) mod = '';
+  var teks = [(tunggu.length ? '📋 Menunggu kelulusan' : '✔️ Selesai') + '\n' + (ekstra ? a.kumpulan : a.program), [ekstra ? '' : a.kumpulan, 'oleh ' + a.guru].filter(Boolean).join(' · ')];
+  if (a.tarikh) teks.push([a.tarikh.split('-').reverse().join('/'), a.tempat, a.penganjur].join(' · '));
+  teks.push('');
+  (mod && satu ? [satu] : b.slice(0, HAD_TG)).forEach(function (r) {
+    teks.push(ikon[r.status] + ' ' + r.no + '. ' + r.nama + ' (' + r.kelas + ')\n     ' + butirRekod_(r) + (ekstra && r.status !== 'DITOLAK' ? ' · markah ' + (r.skor || 'belum ada') : '') + (r.status === 'MENUNGGU' && r.nota ? '\n     ⚠️ ' + r.nota : '') + (r.sebab ? '\n     Sebab: ' + r.sebab : ''));
+  });
+  if (!(mod && satu) && b.length > HAD_TG) teks.push('… dan ' + (b.length - HAD_TG) + ' lagi. Buka web untuk senarai penuh.');
+  var d = function (t, x) { return { text: t, callback_data: x }; }, n = no || 0, kembali = [d('« Kembali', 'B:' + id)], k = [];
+  if (mod === 'sebab') { teks.push('', 'Pilih sebab ditolak' + (satu ? ':' : ' untuk ' + tunggu.length + ' murid:')); k = SEBAB.map(function (s, i) { return [d(s[0], 'S:' + id + ':' + n + ':' + i)]; }).concat([kembali]); }
+  else if (mod === 'markah') { teks.push('', 'Pilih markah untuk luluskan:'); [[10, 9, 8, 7, 6], [5, 4, 3, 2, 1]].forEach(function (x) { k.push(x.map(function (m) { return d(String(m), 'M:' + id + ':' + n + ':' + m); })); }); k.push(kembali); }
+  else if (mod === 'murid') { k = [[d('✅ Lulus', 'L:' + id + ':' + n), d('❌ Tolak', 'T:' + id + ':' + n)]]; if (ekstra) k.push([d('Tukar markah', 'K:' + id + ':' + n)]); k.push(kembali); }
+  else if (mod === 'pilih') { k = tunggu.map(function (r) { return [d(r.no + '. ' + r.nama.slice(0, 40), 'P:' + id + ':' + r.no)]; }).concat([kembali]); }
+  else {
+    if (tunggu.length === 1) { var u = Number(tunggu[0].no); k.push([d('✅ Lulus', 'L:' + id + ':' + u), d('❌ Tolak', 'T:' + id + ':' + u)]); if (ekstra) k.push([d('Tukar markah', 'K:' + id + ':' + u)]); }
+    else if (tunggu.length) { k.push([d('✅ Lulus semua', 'L:' + id + ':0'), d('❌ Tolak semua', 'T:' + id + ':0')]); if (tunggu.length <= HAD_TG) k.push([d('Pilih satu-satu', 'P:' + id + ':0')]); }
+    a.dokumen.forEach(function (x) { if (x.id) k.push([{ text: '📄 ' + x.jenis, url: 'https://drive.google.com/file/d/' + x.id + '/view' }]); });
+    k.push([{ text: '🌐 Buka web', url: WEB }]);
+  }
+  return { text: teks.join('\n').slice(0, 4000), reply_markup: { inline_keyboard: k } };
+}
+/** Kegagalan Telegram tidak boleh membatalkan rekod yang sudah disimpan. */
+function maklumTg_(id) {
+  if (!sifat_('TELEGRAM_TOKEN') || !sifat_('TELEGRAM_CHAT')) return;
+  try { var p = paparTg_(id, '', 0); p.chat_id = sifat_('TELEGRAM_CHAT'); tg_('sendMessage', p); } catch (x) { console.error(String(x && x.message || x)); }
+}
+function terimaTg_(u) {
+  var m = u.message, q = u.callback_query, chat = sifat_('TELEGRAM_CHAT');
+  if (m && m.chat && m.chat.type === 'private') {
+    var c = CacheService.getScriptCache(), kod = c.get('tg:kod');
+    if (kod && m.text === '/start ' + kod) {
+      c.remove('tg:kod'); PropertiesService.getScriptProperties().setProperty('TELEGRAM_CHAT', String(m.chat.id));
+      tg_('sendMessage', { chat_id: m.chat.id, text: '✅ Telegram sudah disambungkan ke PAJSK 2027. Rekod baru akan dihantar ke sini untuk kelulusan.' });
+    } else if (chat && String(m.chat.id) === chat) tg_('sendMessage', { chat_id: chat, text: 'Rekod baru akan muncul di sini. Senarai penuh ada dalam web.', reply_markup: { inline_keyboard: [[{ text: '🌐 Buka web', url: WEB }]] } });
+    return;
+  }
+  // Hanya akaun Telegram yang disambungkan oleh admin boleh membuat keputusan
+  if (!q || !q.message || !chat || String(q.from.id) !== chat || String(q.message.chat.id) !== chat) return;
+  var p = String(q.data || '').split(':'), id = p[1], no = Number(p[2] || 0), mod = '', nota = '';
+  try {
+    var keputusan = null, sasar = function () { return bacaRekod_(tabRekod_()).filter(function (r) { return r.id === id && r.status === 'MENUNGGU' && (!no || Number(r.no) === no); }); };
+    if (p[0] === 'P') mod = no ? 'murid' : 'pilih';
+    else if (p[0] === 'T') mod = 'sebab';
+    else if (p[0] === 'K' && no) mod = 'markah';
+    else if (p[0] === 'L') {
+      var s = sasar(), tiada = s.filter(function (r) { return r.kategori === EKSTRA && !r.skor; });
+      if (tiada.length) { mod = no ? 'markah' : s.length > HAD_TG ? '' : 'pilih'; nota = 'Ada jawatan tanpa markah. Pilih markah dahulu' + (mod ? '.' : ' di web.'); }
+      else keputusan = s.map(function (r) { return { no: r.no, lulus: true }; });
+    }
+    else if (p[0] === 'M' && no) keputusan = sasar().map(function (r) { return { no: r.no, lulus: true, skor: Number(p[3]) }; });
+    else if (p[0] === 'S' && SEBAB[Number(p[3])]) keputusan = sasar().map(function (r) { return { no: r.no, lulus: false, sebab: SEBAB[Number(p[3])][1] }; });
+    if (keputusan) {
+      if (!keputusan.length) throw ralat_('Rekod ini sudah diputuskan.');
+      var g = cariGuru_(sifat_('ADMIN_EMEL').split(',')[0]);
+      if (!g.admin) throw ralat_('Akaun ini bukan admin.');
+      g.nama += ' (Telegram)'; putus_(g, { id: id, keputusan: keputusan });
+      nota = keputusan.length + ' rekod ' + (keputusan[0].lulus ? 'diluluskan.' : 'ditolak.');
+    }
+  } catch (x) { if (!x.awam) console.error(String(x && x.message || x)); nota = x.awam ? x.message : 'Ada masalah. Cuba sekali lagi.'; mod = ''; }
+  try { tg_('answerCallbackQuery', { callback_query_id: q.id, text: nota.slice(0, 190) }); } catch (x) { console.error(x.message); }
+  var h = paparTg_(id, mod, no); h.chat_id = chat; h.message_id = q.message.message_id;
+  try { tg_('editMessageText', h); } catch (x) { if (!/not modified/.test(x.message)) throw x; }
+}
+/** Jalankan selepas mengisi TELEGRAM_TOKEN dalam Script properties. Buka pautan dalam log dan tekan Start. */
+function pasangTelegram() {
+  if (!sifat_('TELEGRAM_TOKEN')) throw new Error('Isi TELEGRAM_TOKEN dalam Script properties dahulu.');
+  var p = PropertiesService.getScriptProperties(), bot = tg_('getMe'), kod = Utilities.getUuid().replace(/-/g, '');
+  if (!p.getProperty('TELEGRAM_RAHSIA')) p.setProperty('TELEGRAM_RAHSIA', (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, ''));
+  tg_('setWebhook', { url: API + '?tg=' + p.getProperty('TELEGRAM_RAHSIA'), allowed_updates: ['message', 'callback_query'], drop_pending_updates: true, max_connections: 1 });
+  CacheService.getScriptCache().put('tg:kod', kod, 3600);
+  console.log('Buka pautan ini dalam telefon atau komputer (sah 1 jam) dan tekan Start:\nhttps://t.me/' + bot.username + '?start=' + kod);
+}
+/** Semak sambungan tanpa mendedahkan token atau alamat rahsia. */
+function semakTelegram() {
+  var w = tg_('getWebhookInfo');
+  console.log('Webhook: ' + (w.url ? 'ada' : 'tiada') + '\nTertunggak: ' + w.pending_update_count + '\nRalat terakhir: ' + (w.last_error_message || 'tiada') + '\nAkaun admin: ' + (sifat_('TELEGRAM_CHAT') ? 'disambung' : 'belum'));
 }
 
 /* ---------- jalankan sendiri dalam Apps Script ---------- */
