@@ -99,7 +99,7 @@ function Hantaran({b,admin,muat}){const a=b[0],tunggu=b.filter(r=>r.status==='ME
  const ubah=(no,x)=>setPil({...pil,[no]:{...pil[no],...x}});
  const skor=r=>pil[r.no]?.skor??r.skor,dipilih=tunggu.filter(r=>typeof pil[r.no]?.lulus==='boolean');
  const kurang=dipilih.find(r=>pil[r.no].lulus?r.kategori===EKSTRA&&!skor(r):!pil[r.no].sebab?.trim());
- const hantar=async()=>{setSibuk(true);setErr('');try{await api('putus',{id:a.id,keputusan:dipilih.map(r=>({no:r.no,lulus:pil[r.no].lulus,sebab:pil[r.no].sebab||'',skor:r.kategori===EKSTRA?skor(r):''}))});setPil({});await muat()}catch(e){setErr(e.message)}finally{setSibuk(false)}};
+ const hantar=async()=>{setSibuk(true);setErr('');try{await api('putus',{id:a.id,keputusan:dipilih.map(r=>({no:r.no,lulus:pil[r.no].lulus,sebab:pil[r.no].sebab||'',skor:r.kategori===EKSTRA?skor(r):''}))});setPil({});await muat()}catch(e){setErr(e.message);if(e.kod==='BERUBAH'){setPil({});muat().catch(()=>{})}}finally{setSibuk(false)}};
  return <div className={card+' p-4 md:p-5 space-y-3'}>
   <button type="button" aria-expanded={buka} onClick={()=>setBuka(!buka)} className="w-full flex items-start gap-3 text-left cursor-pointer"><div className="flex-1 min-w-0"><b className="text-sm">{a.kategori===EKSTRA?a.kumpulan:a.program}</b><div className="text-[11px] text-slate-500">{[a.kategori!==EKSTRA&&a.kumpulan,b.length+' murid',a.saya&&!admin?'':a.guru,papar(a.masa.slice(0,10))].filter(Boolean).join(' · ')}</div></div>
    {['MENUNGGU','LULUS','DITOLAK'].filter(s=>b.some(r=>r.status===s)).map(s=><Pil key={s} s={s}/>)}<ChevronDown className={'w-4 h-4 mt-1 transition-transform '+(buka?'rotate-180':'')}/></button>
@@ -112,10 +112,12 @@ function Hantaran({b,admin,muat}){const a=b[0],tunggu=b.filter(r=>r.status==='ME
    {err&&<Ralat>{err}</Ralat>}
    {putus&&<div className="flex flex-wrap gap-2"><button type="button" disabled={!dipilih.length||!!kurang||sibuk} onClick={hantar} className="px-4 py-2.5 rounded-2xl bg-blue-600 disabled:opacity-40 text-white text-xs font-black inline-flex items-center gap-2 cursor-pointer">{sibuk?<Putar/>:<Check className="w-4 h-4"/>}Simpan {dipilih.length} keputusan</button>{kurang&&<span className="self-center text-[11px] font-bold text-slate-500">{pil[kurang.no].lulus?'Pilih markah':'Pilih sebab'} untuk {kurang.nama}.</span>}</div>}</>}
  </div>}
-function Status({rekod,admin,muat}){const [s,setS]=useState(''),ikut=new Map();
+function Status({rekod,admin,muat,masa}){const [s,setS]=useState(''),[sibuk,setSibuk]=useState(false),ikut=new Map();
+ const segar=async()=>{setSibuk(true);try{await muat()}catch{}finally{setSibuk(false)}};
  rekod.filter(r=>admin||r.saya).forEach(r=>{ikut.has(r.id)||ikut.set(r.id,[]);ikut.get(r.id).push(r)});
  const semua=[...ikut.values()].reverse().sort((a,b)=>b.some(r=>r.status==='MENUNGGU')-a.some(r=>r.status==='MENUNGGU')),v=semua.filter(b=>!s||b.some(r=>r.status===s));
  return <div className="space-y-3"><div className="flex gap-2 overflow-x-auto">{['','MENUNGGU','LULUS','DITOLAK'].map(x=><button key={x} onClick={()=>setS(x)} aria-pressed={s===x} className={'shrink-0 px-3.5 py-2 rounded-2xl text-xs font-black cursor-pointer '+(s===x?'bg-slate-900 text-white':'bg-white border border-slate-200 text-slate-600')}>{x?PIL[x][0]:'Semua'}</button>)}</div>
+  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500"><span>{masa&&'Dikemas kini '+masa.toLocaleTimeString('ms-MY',{hour:'2-digit',minute:'2-digit'})+' · keputusan dari Telegram dimuat sendiri'}</span><button type="button" onClick={segar} disabled={sibuk} className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white font-black text-slate-600 cursor-pointer disabled:opacity-50"><RefreshCw className={'w-3.5 h-3.5'+(sibuk?' animate-spin':'')}/>Muat semula</button></div>
   {v.length?v.map(b=><Hantaran key={b[0].id} {...{b,admin,muat}}/>):<Kosong>Tiada hantaran{s?' '+PIL[s][0].toLowerCase():''}.</Kosong>}</div>}
 
 /* ---------- rekod murid ---------- */
@@ -130,12 +132,16 @@ function RekodMurid({d,rekod}){const [g,setG]=useState(0),[m,setM]=useState(''),
    {KAT.map(k=>{const v=sah.filter(r=>r.kategori===k);return <section key={k} className={card+' p-4 md:p-5 space-y-3'}><Kepala t={k}/>{v.length?v.map(r=><div key={r.id+r.no} className="rounded-2xl border border-slate-200 p-3 space-y-2"><div className="flex gap-2"><div className="flex-1"><b className="text-sm">{k===EKSTRA&&r.jawatan||r.program}</b><div className="text-[11px] text-slate-500">{[r.kumpulan!==r.program&&r.kumpulan,!(k===EKSTRA&&r.jawatan)&&butir(r),r.tarikh&&papar(r.tarikh),r.tempat,r.penganjur].filter(Boolean).join(' · ')}</div><div className="text-[11px] text-slate-400">Dimasukkan oleh {r.guru}, disahkan {r.penyemak}</div></div><Pil s="LULUS"/></div><Dok v={r.dokumen}/></div>):<p className="text-xs text-slate-400">Belum ada rekod yang diluluskan.</p>}</section>})}</>}
  </div>}
 
-export default function Rekod({d}){const admin=d.guru.admin,[tab,setTab]=useState('masuk'),[rekod,setRekod]=useState(null),[err,setErr]=useState(''),[msg,setMsg]=useState('');
- const muat=async()=>{setErr('');try{setRekod(await api('rekod'))}catch(e){setErr(e.message);throw e}};
+export default function Rekod({d}){const admin=d.guru.admin,[tab,setTab]=useState('masuk'),[rekod,setRekod]=useState(null),[err,setErr]=useState(''),[msg,setMsg]=useState(''),[masa,setMasa]=useState(null);
+ // senyap: muat semula di latar (selang masa, kembali ke tab) tanpa menggantikan senarai dengan ralat
+ const muat=async senyap=>{if(!senyap)setErr('');try{setRekod(await api('rekod'));setMasa(new Date());if(senyap)setErr('')}catch(e){if(!senyap){setErr(e.message);throw e}}};
  useEffect(()=>{muat().catch(()=>{})},[]);
+ /* Kelulusan dari Telegram tidak sampai ke web dengan sendirinya: muat semula bila tab dibuka, bila kembali ke halaman, dan setiap 30 saat */
+ useEffect(()=>{if(tab==='masuk')return;muat(true);const segar=()=>{if(document.visibilityState==='visible')muat(true)},t=setInterval(segar,30000);
+  document.addEventListener('visibilitychange',segar);addEventListener('focus',segar);return()=>{clearInterval(t);document.removeEventListener('visibilitychange',segar);removeEventListener('focus',segar)}},[tab]);
  const tunggu=admin&&rekod?new Set(rekod.filter(r=>r.status==='MENUNGGU').map(r=>r.id)).size:0;
  return <div className="space-y-4"><div className={card+' p-4 md:p-5 flex items-center gap-3'}><Award className="w-5 h-5 text-indigo-600 shrink-0"/><div><h2 className="text-lg font-black text-slate-900 leading-tight">Rekod PAJSK</h2><p className="text-xs text-slate-500">Pencapaian, jawatan dan NILAM. Rekod dikira selepas admin luluskan.</p></div></div>
   <div className="flex gap-2 overflow-x-auto pb-1">{[['masuk','Masukkan Rekod'],['status',admin?'Kelulusan':'Status'],['murid','Rekod Murid']].map(([id,t])=><button key={id} aria-pressed={tab===id} onClick={()=>{setTab(id);setMsg('')}} className={'shrink-0 px-4 py-2.5 rounded-2xl text-xs font-black cursor-pointer '+(tab===id?'bg-blue-600 text-white':'bg-white border border-slate-200 text-slate-600')}>{t}{id==='status'&&tunggu>0&&<span className="ml-2 px-1.5 py-0.5 rounded-full bg-[#FACC15] text-slate-950 text-[10px]">{tunggu}</span>}</button>)}</div>
   {msg&&<div role="status" className="pop rounded-2xl bg-emerald-50 border border-emerald-300 text-emerald-800 text-xs font-bold p-3">✓ {msg}</div>}
-  {tab==='masuk'?<MasukRekod d={d} siap={m=>{setTab('status');setMsg(m);muat().catch(()=>{})}}/>:err?<div className="space-y-2"><Ralat>{err}</Ralat><button onClick={()=>muat().catch(()=>{})} className="px-4 py-2 rounded-2xl bg-blue-600 text-white text-xs font-black cursor-pointer">Cuba lagi</button></div>:!rekod?<Kosong>Memuatkan rekod…</Kosong>:tab==='status'?<Status {...{rekod,admin,muat}}/>:<RekodMurid {...{d,rekod}}/>}
+  {tab==='masuk'?<MasukRekod d={d} siap={m=>{setTab('status');setMsg(m);muat().catch(()=>{})}}/>:err?<div className="space-y-2"><Ralat>{err}</Ralat><button onClick={()=>muat().catch(()=>{})} className="px-4 py-2 rounded-2xl bg-blue-600 text-white text-xs font-black cursor-pointer">Cuba lagi</button></div>:!rekod?<Kosong>Memuatkan rekod…</Kosong>:tab==='status'?<Status {...{rekod,admin,muat,masa}}/>:<RekodMurid {...{d,rekod}}/>}
  </div>}
