@@ -649,6 +649,108 @@ function semakTelegram() {
   console.log('Webhook: ' + (w.url ? 'ada' : 'tiada') + '\nTertunggak: ' + w.pending_update_count + '\nRalat terakhir: ' + (w.last_error_message || 'tiada') + '\nAkaun admin: ' + (sifat_('TELEGRAM_CHAT') ? 'disambung' : 'belum'));
 }
 
+/* ---------- emel peringatan kepada guru ---------- */
+var HARI_PERINGATAN = [0, 2], JAM_PERINGATAN = 7;
+var NAMA_HARI = ['Ahad', 'Isnin', 'Selasa', 'Rabu', 'Khamis', 'Jumaat', 'Sabtu'];
+var NAMA_BULAN = ['Januari', 'Februari', 'Mac', 'April', 'Mei', 'Jun', 'Julai', 'Ogos', 'September', 'Oktober', 'November', 'Disember'];
+function tambahHari_(iso, n) { return new Date(Date.parse(iso + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10); }
+function tarikhPenuh_(iso) { var d = new Date(iso + 'T00:00:00Z'); return NAMA_HARI[d.getUTCDay()] + ', ' + d.getUTCDate() + ' ' + NAMA_BULAN[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); }
+function html_(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+
+/** Satu entri bagi setiap guru yang ada perjumpaan hari ini atau 2 hari lagi: [{nama, emel, acara}]. */
+function senaraiPeringatan_(hari) {
+  var takwim = bacaTakwim_(), lagi = {}, ikut = {}, urutan = [], guru = null;
+  HARI_PERINGATAN.forEach(function (n) { lagi[tambahHari_(hari, n)] = n; });
+  Object.keys(RASMI).forEach(function (kat) {
+    if (!takwim.some(function (t) { return t.kategori === kat && lagi[t.tarikh] !== undefined; })) return;
+    guru = guru || senaraiGuru_();
+    var tab = tabKumpulan_(SpreadsheetApp.openById(RASMI[kat])).map(function (s) { return s.getName(); });
+    guru.forEach(function (g) {
+      // Admin hanya diingatkan tentang kumpulannya sendiri, bukan semua kumpulan
+      padan_(g.unit[kat], tab).forEach(function (nama) {
+        jadual_(takwim, kat, nama).forEach(function (j) {
+          if (lagi[j.tarikh] === undefined) return;
+          var rumah = j.jenis === 'R', a = { lagi: lagi[j.tarikh], tarikh: j.tarikh, minggu: j.minggu, rumah: rumah, nama: rumah ? 'Rumah sukan: ' + j.aktiviti : nama, tempat: j.tempat };
+          if (rumah) {
+            var t = takwim.filter(function (x) { return x.jenis === 'R' && x.minggu === j.minggu && x.tarikh === j.tarikh && x.tempat; });
+            if (t.some(function (x) { return x.tempat !== t[0].tempat; })) a.tempat = t.map(function (x) { return x.rumah + ': ' + x.tempat; }).join(', ');
+          }
+          if (!ikut[g.emel]) { ikut[g.emel] = { nama: g.nama, emel: g.emel, acara: [] }; urutan.push(g.emel); }
+          var sedia = ikut[g.emel].acara;
+          if (!sedia.some(function (x) { return x.tarikh === a.tarikh && x.nama === a.nama; })) sedia.push(a);
+        });
+      });
+    });
+  });
+  return urutan.map(function (e) { ikut[e].acara.sort(function (a, b) { return a.lagi - b.lagi; }); return ikut[e]; });
+}
+function emelPeringatan_(g) {
+  var bila = function (a) { return a.lagi === 0 ? 'Hari ini' : a.lagi + ' hari lagi'; }, satu = g.acara[0];
+  var tanda = g.acara.some(function (a) { return !a.rumah; }), ketua = g.acara.some(function (a) { return a.rumah; });
+  var nota = [tanda ? 'Sila tanda kehadiran murid dalam sistem selepas perjumpaan.' : '', ketua ? 'Kehadiran rumah sukan ditanda oleh ketua rumah sukan.' : ''].filter(Boolean);
+  var kaki = 'Emel ini dihantar secara automatik berdasarkan takwim kokurikulum.';
+  return {
+    to: g.emel, name: 'PAJSK Sekolah Tinta',
+    subject: 'Peringatan kokurikulum: ' + bila(satu) + ', ' + tarikhPenuh_(satu.tarikh),
+    body: ['Assalamualaikum dan salam sejahtera ' + g.nama + ',', '', 'Peringatan aktiviti kokurikulum:', ''].concat(g.acara.map(function (a) {
+      return bila(a) + ' - ' + tarikhPenuh_(a.tarikh) + '\n' + a.nama + ' (Minggu ' + a.minggu + ')\nTempat: ' + (a.tempat || 'Belum ditetapkan') + '\n';
+    }), nota, ['', 'Buka sistem: ' + WEB, '', kaki]).join('\n'),
+    htmlBody: '<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;color:#0f172a;max-width:560px"><p>Assalamualaikum dan salam sejahtera <b>' + html_(g.nama) + '</b>,</p><p>Peringatan aktiviti kokurikulum:</p>' + g.acara.map(function (a) {
+      return '<div style="border:1px solid #cbd5e1;border-radius:12px;padding:14px 16px;margin:0 0 12px"><div style="color:#1d4ed8;font-weight:bold">' + bila(a) + ' · ' + tarikhPenuh_(a.tarikh) + '</div><div style="font-size:18px;font-weight:bold">' + html_(a.nama) + '</div><div>Minggu ' + a.minggu + '</div><div>Tempat: ' + html_(a.tempat || 'Belum ditetapkan') + '</div></div>';
+    }).join('') + nota.map(function (n) { return '<p>' + n + '</p>'; }).join('') + '<p><a href="' + WEB + '" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;font-weight:bold;padding:10px 18px;border-radius:10px">Buka sistem PAJSK</a></p><p style="color:#64748b;font-size:12px">' + kaki + '</p></div>'
+  };
+}
+function tabEmel_() {
+  var id = sifat_('DATABASE'); if (!id) throw new Error('Jalankan pasang() dahulu.');
+  var ss = SpreadsheetApp.openById(id), sh = ss.getSheetByName('EMEL');
+  if (!sh) { sh = ss.insertSheet('EMEL'); sh.getRange(1, 1, 1, 5).setValues([['HARI', 'EMEL', 'STATUS', 'MASA', 'BUTIRAN']]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  return sh;
+}
+/** Dijalankan automatik setiap pagi. Selamat dijalankan semula: guru yang sudah menerima emel hari ini dilangkau. */
+function hantarPeringatan() {
+  var kunci = LockService.getUserLock();
+  if (!kunci.tryLock(1000)) { console.log('Peringatan sedang dihantar.'); return; }
+  try {
+    var hari = hariIni_(), senarai = senaraiPeringatan_(hari), sudah = {}, kira = 0, gagal = 0;
+    if (!senarai.length) { console.log('Tiada aktiviti untuk diingatkan.'); return; }
+    var sh = tabEmel_(), akhir = sh.getLastRow();
+    if (akhir > 1) sh.getRange(2, 1, akhir - 1, 3).getDisplayValues().forEach(function (r) { if (r[0] === hari && r[2] === 'DIHANTAR') sudah[r[1]] = true; });
+    senarai.forEach(function (g) {
+      if (sudah[g.emel]) return;
+      var status = 'DIHANTAR', butir = g.acara.map(function (a) { return a.tarikh + ' ' + a.nama; }).join('; ');
+      try {
+        if (MailApp.getRemainingDailyQuota() < 1) throw new Error('Had emel harian Google sudah habis.');
+        MailApp.sendEmail(emelPeringatan_(g)); kira++;
+      } catch (x) { status = 'GAGAL'; butir = String(x && x.message || x); gagal++; }
+      akhir++;
+      if (akhir > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 200);
+      sh.getRange(akhir, 1, 1, 5).setNumberFormat('@').setValues([[hari, g.emel, status, masa_(), butir]]);
+      SpreadsheetApp.flush();
+    });
+    console.log('Dihantar: ' + kira + ', gagal: ' + gagal);
+  } finally { kunci.releaseLock(); }
+  // Ralat di sini membuat Google memaklumkan pemilik skrip
+  if (gagal) throw new Error(gagal + ' emel peringatan gagal. Lihat tab EMEL dalam DATABASE, kemudian jalankan hantarPeringatan() semula.');
+}
+/** Hantar SATU contoh kepada admin sahaja, guna aktiviti terdekat dalam takwim. Guru tidak menerima apa-apa. */
+function cubaPeringatan() {
+  var hari = hariIni_(), t = bacaTakwim_().map(function (x) { return x.tarikh; }).filter(function (x) { return x >= hari; }).sort(), senarai = [];
+  for (var i = 0; i < t.length && !senarai.length; i++) if (t[i] !== t[i - 1]) { hari = t[i]; senarai = senaraiPeringatan_(hari); }
+  if (!senarai.length) throw new Error('Tiada aktiviti akan datang yang sepadan dengan senarai guru.');
+  var o = emelPeringatan_(senarai[0]); o.to = sifat_('ADMIN_EMEL').split(',')[0].trim(); o.subject = '[CONTOH] ' + o.subject;
+  if (!o.to) throw new Error('Isi ADMIN_EMEL dalam Script properties dahulu.');
+  MailApp.sendEmail(o);
+  console.log('Contoh dihantar kepada admin sahaja. Pada ' + hari + ', ' + senarai.length + ' guru akan menerima emel. Baki had emel hari ini: ' + MailApp.getRemainingDailyQuota());
+}
+/** Hidupkan peringatan harian. Selamat dijalankan semula. */
+function pasangPeringatan() {
+  tabEmel_(); buangPicu_();
+  ScriptApp.newTrigger('hantarPeringatan').timeBased().everyDays(1).atHour(JAM_PERINGATAN).inTimezone(ZON).create();
+  console.log('Peringatan HIDUP: setiap hari antara 7 dan 8 pagi.');
+}
+function hentiPeringatan() { buangPicu_(); console.log('Peringatan DIMATIKAN.'); }
+function buangPicu_() { ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'hantarPeringatan') ScriptApp.deleteTrigger(t); }); }
+
 /* ---------- jalankan sendiri dalam Apps Script ---------- */
 /** Cipta fail DATABASE, tab rekod dan folder dokumen jika belum ada. Selamat dijalankan semula. Tiada sheet disalin. */
 function pasang() {

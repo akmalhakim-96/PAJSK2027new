@@ -18,16 +18,18 @@ class Sheet{constructor(n,d){this.n=n;this.d=d;this.mc=30;this.mr=100}
  getRange(r,c,n=1,m=1){if(r+n-1>this.mr||c+m-1>this.mc)throw Error('luar julat');return new Range(this,r,c,n,m)} getDataRange(){return new Range(this,1,1,this.getLastRow()||1,this.getLastColumn())}}
 class SS{constructor(id,s){this.id=id;this.s=s} getId(){return this.id} getSheets(){return this.s} getSheetByName(n){return this.s.find(x=>x.n===n)||null} insertSheet(n){const s=new Sheet(n,[]);this.s.push(s);return s} getSpreadsheetTimeZone(){return 'Asia/Kuala_Lumpur'}}
 module.exports=function(fail,props,opt={}){
- const cache=new Map(),buku=new Map(Object.entries(fail).map(([id,t])=>[id,new SS(id,Object.entries(t).map(([n,d])=>new Sheet(n,structuredClone(d))))]));let seq=0;const drive=new Map();
+ const picu=[],cache=new Map(),buku=new Map(Object.entries(fail).map(([id,t])=>[id,new SS(id,Object.entries(t).map(([n,d])=>new Sheet(n,structuredClone(d))))]));let seq=0;const drive=new Map();
  const G={console:{log:x=>G.log.push(String(x)),error:x=>G.ralat.push(String(x))},ralat:[],log:[],Date:opt.Date||Date,JSON,Math,Number,String,Object,Array,RegExp,Error,encodeURIComponent,
  ContentService:{MimeType:{JSON:1},createTextOutput:t=>({setMimeType:()=>t})},
  PropertiesService:{getScriptProperties:()=>({getProperty:k=>props[k]??null,setProperty:(k,v)=>{props[k]=v}})},
  CacheService:{getScriptCache:()=>({get:k=>cache.get(k)??null,put:(k,v)=>cache.set(k,v),remove:k=>cache.delete(k),removeAll:k=>k.forEach(x=>cache.delete(x))})},
- LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
+ LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}}),getUserLock:()=>({tryLock:()=>!opt.sibuk?.(),releaseLock(){}})},
+ MailApp:{getRemainingDailyQuota:()=>opt.kuota?.()??100,sendEmail:o=>opt.emel(o)},
+ ScriptApp:{getProjectTriggers:()=>[...picu],deleteTrigger:t=>picu.splice(picu.indexOf(t),1),newTrigger:f=>{const t={getHandlerFunction:()=>f},b={timeBased:()=>b,everyDays:()=>b,atHour:h=>{t.jam=h;return b},inTimezone:z=>{t.zon=z;return b},create:()=>{picu.push(t);return t}};return b}},
  Utilities:{getUuid:()=>crypto.randomUUID(),formatDate:(d,z,f='')=>new Intl.DateTimeFormat('en-CA',{timeZone:z,year:'numeric',month:'2-digit',day:'2-digit',...(f.includes('HH')?{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}:{})}).format(d).replace(',',''),base64Decode:s=>{if(!/^[A-Za-z0-9+/]*={0,2}$/.test(s))throw Error('base64');return [...new Int8Array(Buffer.from(s,'base64'))]},base64Encode:b=>Buffer.from(b).toString('base64'),newBlob:(b,m,n)=>({getBytes:()=>b,getContentType:()=>m,getName:()=>n})},
  HtmlService:{createHtmlOutput:t=>t},
  UrlFetchApp:{fetch:(u,o)=>{if(u.includes('api.telegram.org'))return opt.telegram(u,o);const t=decodeURIComponent(u.split('id_token=')[1]);const c=opt.token?.[t];return {getResponseCode:()=>c?200:400,getContentText:()=>JSON.stringify(c||{})}}},
  SpreadsheetApp:{flush(){},openById:id=>{if(!buku.has(id))throw Error('tiada '+id);return buku.get(id)},create:n=>{const id='baru'+(++seq),s=new SS(id,[new Sheet('Sheet1',[])]);buku.set(id,s);return s}},
  DriveApp:{createFolder:()=>({getId:()=>'folder1'}),getFolderById:()=>({createFile:b=>{const id='fail'+(++seq),f={getId:()=>id,getBlob:()=>b,setTrashed:()=>drive.delete(id)};drive.set(id,f);return f}}),getFileById:id=>drive.get(id)||({makeCopy:()=>{const n='salin'+(++seq);buku.set(n,new SS(n,buku.get(id).s.map(x=>new Sheet(x.n,structuredClone(x.d)))));return {getId:()=>n}}})}};
  vm.createContext(G);vm.runInContext(fs.readFileSync(__dirname+'/../apps-script/Kod.gs','utf8'),G);
- G.buku=buku;G.drive=drive;G.cache=cache;G.panggil=(aksi,data,sesi)=>JSON.parse(G.doPost({postData:{contents:JSON.stringify({aksi,data,sesi})}}));return G};
+ G.buku=buku;G.picu=picu;G.drive=drive;G.cache=cache;G.panggil=(aksi,data,sesi)=>JSON.parse(G.doPost({postData:{contents:JSON.stringify({aksi,data,sesi})}}));return G};
