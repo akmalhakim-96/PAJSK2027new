@@ -540,7 +540,7 @@ function pasangRekod_(p) {
 }
 
 /* ---------- Telegram: kelulusan dari telefon ---------- */
-var WEB = 'https://pajsksekolahtinta.sekolahtinta.my/';
+var WEB = 'https://kokurikulum.sekolahtinta.my/';
 var API = 'https://script.google.com/macros/s/AKfycbwv8Y7ss8ZAGtNlOgEUyFb29d4pB9cLPXdtE8Qf3ooFReKFl6lf7KUCZ4CXvzJB8Ww6WQ/exec';
 /** Sama seperti dropdown di web: [butang, ayat penuh]. */
 var SEBAB = [
