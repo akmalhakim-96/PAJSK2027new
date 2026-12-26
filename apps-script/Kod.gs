@@ -36,9 +36,10 @@ function doPost(e) {
     var b = JSON.parse(e.postData.contents);
     var d = b.data || {};
     if (b.aksi === 'tetapan') return jawab_({ ok: true, data: bacaTetapan_() });
+    if (b.aksi === 'notis') return jawab_({ ok: true, data: notis_(d.endpoint) });
     if (b.aksi === 'masuk') return jawab_({ ok: true, data: masuk_(d.token) });
     var guru = sesi_(b.sesi);
-    var aksi = { mula: mula_, simpan: simpan_, padam: padam_, admin: admin_, simpanTetapan: simpanTetapan_, keluar: keluar_, semakFail: semakFail_, muatDokumen: muatDokumen_, hantar: hantar_, rekod: rekod_, dokumen: dokumen_, putus: putus_ };
+    var aksi = { mula: mula_, simpan: simpan_, padam: padam_, admin: admin_, simpanTetapan: simpanTetapan_, keluar: keluar_, semakFail: semakFail_, muatDokumen: muatDokumen_, hantar: hantar_, rekod: rekod_, dokumen: dokumen_, putus: putus_, langgan: langgan_, hentiLanggan: hentiLanggan_, ujiNotis: ujiNotis_ };
     if (!Object.prototype.hasOwnProperty.call(aksi, b.aksi)) throw ralat_('Permintaan tidak dikenali.');
     return jawab_({ ok: true, data: aksi[b.aksi](guru, d, b.sesi) });
   } catch (x) {
@@ -205,7 +206,7 @@ function mula_(guru) {
       kumpulan.push({ kategori: kat, nama: sh.getName(), jadual: jadual_(takwim, kat, sh.getName()), murid: bacaMurid_(sh).murid });
     });
   });
-  return { guru: { nama: guru.nama, emel: guru.emel, admin: guru.admin }, mod: mod_(), hariIni: hariIni_(), takwim: semua, kumpulan: kumpulan };
+  return { guru: { nama: guru.nama, emel: guru.emel, admin: guru.admin }, notis: sifat_('VAPID_PUBLIC'), mod: mod_(), hariIni: hariIni_(), takwim: semua, kumpulan: kumpulan };
 }
 function sasaran_(guru, d) {
   var ss = SpreadsheetApp.openById(idSheet_(d.kategori)), minggu = Number(d.minggu);
@@ -713,6 +714,10 @@ function hantarPeringatan() {
   try {
     var hari = hariIni_(), senarai = senaraiPeringatan_(hari), sudah = {}, kira = 0, gagal = 0;
     if (!senarai.length) { console.log('Tiada aktiviti untuk diingatkan.'); return; }
+    // Notifikasi telefon dahulu. Jika bermasalah, emel tetap dihantar.
+    var ikut = {}, push = { berjaya: 0, gagal: 0 };
+    senarai.forEach(function (g) { ikut[g.emel] = notisPeringatan_(g); });
+    try { push = kirimPush_(ikut, hari); } catch (x) { push.gagal = 1; console.error(x && x.stack || x); }
     var sh = tabEmel_(), akhir = sh.getLastRow();
     if (akhir > 1) sh.getRange(2, 1, akhir - 1, 3).getDisplayValues().forEach(function (r) { if (r[0] === hari && r[2] === 'DIHANTAR') sudah[r[1]] = true; });
     senarai.forEach(function (g) {
@@ -727,12 +732,12 @@ function hantarPeringatan() {
       sh.getRange(akhir, 1, 1, 5).setNumberFormat('@').setValues([[hari, g.emel, status, masa_(), butir]]);
       SpreadsheetApp.flush();
     });
-    console.log('Dihantar: ' + kira + ', gagal: ' + gagal);
+    console.log('Emel dihantar: ' + kira + ', gagal: ' + gagal + '. Notifikasi telefon: ' + push.berjaya + ', gagal: ' + push.gagal);
   } finally { kunci.releaseLock(); }
   // Ralat di sini membuat Google memaklumkan pemilik skrip
-  if (gagal) throw new Error(gagal + ' emel peringatan gagal. Lihat tab EMEL dalam DATABASE, kemudian jalankan hantarPeringatan() semula.');
+  if (gagal || push.gagal) throw new Error(gagal + ' emel peringatan gagal, ' + push.gagal + ' notifikasi telefon gagal. Lihat tab EMEL dalam DATABASE, kemudian jalankan hantarPeringatan() semula.');
 }
-/** Hantar SATU contoh kepada admin sahaja, guna aktiviti terdekat dalam takwim. Guru tidak menerima apa-apa. */
+/** Hantar SATU contoh (emel dan notifikasi) kepada admin sahaja, guna aktiviti terdekat dalam takwim. Guru tidak menerima apa-apa. */
 function cubaPeringatan() {
   var hari = hariIni_(), t = bacaTakwim_().map(function (x) { return x.tarikh; }).filter(function (x) { return x >= hari; }).sort(), senarai = [];
   for (var i = 0; i < t.length && !senarai.length; i++) if (t[i] !== t[i - 1]) { hari = t[i]; senarai = senaraiPeringatan_(hari); }
@@ -740,16 +745,201 @@ function cubaPeringatan() {
   var o = emelPeringatan_(senarai[0]); o.to = sifat_('ADMIN_EMEL').split(',')[0].trim(); o.subject = '[CONTOH] ' + o.subject;
   if (!o.to) throw new Error('Isi ADMIN_EMEL dalam Script properties dahulu.');
   MailApp.sendEmail(o);
-  console.log('Contoh dihantar kepada admin sahaja. Pada ' + hari + ', ' + senarai.length + ' guru akan menerima emel. Baki had emel hari ini: ' + MailApp.getRemainingDailyQuota());
+  var ikut = {}; ikut[o.to.toLowerCase()] = notisPeringatan_(senarai[0]).map(function (n) { n.tajuk = '[CONTOH] ' + n.tajuk; return n; });
+  var push = kirimPush_(ikut, '');
+  console.log('Contoh dihantar kepada admin sahaja. Pada ' + hari + ', ' + senarai.length + ' guru akan menerima emel. Telefon admin yang menerima notifikasi: ' + push.berjaya + '. Baki had emel hari ini: ' + MailApp.getRemainingDailyQuota());
 }
 /** Hidupkan peringatan harian. Selamat dijalankan semula. */
 function pasangPeringatan() {
-  tabEmel_(); buangPicu_();
+  tabEmel_(); tabLanggan_(); sediaKunci_(); buangPicu_();
   ScriptApp.newTrigger('hantarPeringatan').timeBased().everyDays(1).atHour(JAM_PERINGATAN).inTimezone(ZON).create();
   console.log('Peringatan HIDUP: setiap hari antara 7 dan 8 pagi.');
 }
 function hentiPeringatan() { buangPicu_(); console.log('Peringatan DIMATIKAN.'); }
 function buangPicu_() { ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'hantarPeringatan') ScriptApp.deleteTrigger(t); }); }
+
+/* ---------- notifikasi telefon (Web Push, kaedah sama seperti Hari Sukan) ---------- */
+/*
+ * Guru membenarkan notifikasi selepas log masuk. Telefon berbunyi walaupun web sudah ditutup.
+ * Push dihantar tanpa kandungan; service worker (sw.js) bertanya mesejnya melalui aksi "notis".
+ * Kunci VAPID dijana sekali oleh pasangPeringatan() dan disimpan dalam Script properties sahaja.
+ */
+// Nombor besar ditulis dengan BigInt(...): editor Apps Script belum menerima tulisan nombor berakhiran "n".
+const B0_ = BigInt(0), B1_ = BigInt(1), B2_ = BigInt(2), B3_ = BigInt(3), B8_ = BigInt(8), B255_ = BigInt(255);
+const EC = {
+  p: BigInt('0xffffffff00000001000000000000000000000000ffffffffffffffffffffffff'),
+  n: BigInt('0xffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'),
+  G: [BigInt('0x6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'),
+      BigInt('0x4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')]
+};
+
+// ---------- bait & pengekodan ----------
+function u8_(b) { return Array.prototype.map.call(b, x => x & 255); }
+function s8_(b) { return b.map(x => (x & 255) > 127 ? (x & 255) - 256 : (x & 255)); }
+function baitTeks_(s) { return u8_(Utilities.newBlob(String(s)).getBytes()); }
+function b64u_(b) { return Utilities.base64EncodeWebSafe(s8_(b)).replace(/=+$/, ''); }
+function b64uDec_(s) { s = String(s); while (s.length % 4) s += '='; return u8_(Utilities.base64DecodeWebSafe(s)); }
+function sha256_(b) { return u8_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, s8_(b))); }
+function hmac_(kunci, mesej) { return u8_(Utilities.computeHmacSha256Signature(s8_(mesej), s8_(kunci))); }
+function bigDari_(b) { let x = B0_; b.forEach(v => { x = (x << B8_) + BigInt(v); }); return x; }
+function baitDari_(x, n) { const o = []; for (let i = 0; i < n; i++) { o.unshift(Number(x & B255_)); x >>= B8_; } return o; }
+
+// ---------- lengkung P-256 (ECDSA ES256) ----------
+function modp_(a, m) { const r = a % m; return r < B0_ ? r + m : r; }
+function songsang_(a, m) {
+  let [r0, r1] = [modp_(a, m), m], [s0, s1] = [B1_, B0_];
+  while (r1) { const q = r0 / r1; [r0, r1] = [r1, r0 - q * r1]; [s0, s1] = [s1, s0 - q * s1]; }
+  return modp_(s0, m);
+}
+function tambahTitik_(P, Q) {
+  if (!P) return Q; if (!Q) return P;
+  const p = EC.p;
+  let l;
+  if (P[0] === Q[0]) {
+    if (modp_(P[1] + Q[1], p) === B0_) return null;
+    l = modp_(B3_ * P[0] * P[0] - B3_, p) * songsang_(B2_ * P[1], p) % p;
+  } else {
+    l = modp_(Q[1] - P[1], p) * songsang_(Q[0] - P[0], p) % p;
+  }
+  const x = modp_(l * l - P[0] - Q[0], p);
+  return [x, modp_(l * (P[0] - x) - P[1], p)];
+}
+function darabTitik_(k, P) {
+  let R = null, A = P;
+  while (k > B0_) { if (k & B1_) R = tambahTitik_(R, A); A = tambahTitik_(A, A); k >>= B1_; }
+  return R;
+}
+/** k berketentuan (RFC 6979, HMAC-SHA256): tiada pergantungan pada nombor rawak. */
+function kRfc6979_(d, h) {
+  const n = EC.n, x = baitDari_(d, 32), hb = baitDari_(bigDari_(h) % n, 32);
+  let V = new Array(32).fill(1), K = new Array(32).fill(0);
+  K = hmac_(K, V.concat([0], x, hb)); V = hmac_(K, V);
+  K = hmac_(K, V.concat([1], x, hb)); V = hmac_(K, V);
+  for (;;) {
+    V = hmac_(K, V);
+    const k = bigDari_(V);
+    if (k > B0_ && k < n) return k;
+    K = hmac_(K, V.concat([0])); V = hmac_(K, V);
+  }
+}
+function es256_(mesej, d) {
+  const n = EC.n, h = sha256_(mesej), z = bigDari_(h) % n;
+  for (;;) {
+    const k = kRfc6979_(d, h);
+    const r = darabTitik_(k, EC.G)[0] % n;
+    const s = songsang_(k, n) * (z + r * d) % n;
+    if (r && s) return baitDari_(r, 32).concat(baitDari_(s, 32));
+  }
+}
+
+/** Jana kunci sekali sahaja. Menukar kunci akan memutuskan semua telefon yang sudah melanggan. */
+function sediaKunci_() {
+  if (sifat_('VAPID_PRIVATE') && sifat_('VAPID_PUBLIC')) return;
+  const benih = sha256_(baitTeks_([Utilities.getUuid(), Utilities.getUuid(), Utilities.getUuid(), Date.now(), Math.random()].join('|')));
+  const d = bigDari_(benih) % (EC.n - B1_) + B1_, Q = darabTitik_(d, EC.G), p = PropertiesService.getScriptProperties();
+  p.setProperty('VAPID_PRIVATE', b64u_(baitDari_(d, 32)));
+  p.setProperty('VAPID_PUBLIC', b64u_([4].concat(baitDari_(Q[0], 32), baitDari_(Q[1], 32))));
+}
+function jwtVapid_(aud) {
+  const cache = CacheService.getScriptCache(), kunci = 'vapid:' + aud, c = cache.get(kunci);
+  if (c) return c;
+  const isi = b64u_(baitTeks_(JSON.stringify({ typ: 'JWT', alg: 'ES256' }))) + '.' + b64u_(baitTeks_(JSON.stringify({ aud: aud, exp: Math.floor(Date.now() / 1000) + 4 * 3600, sub: WEB })));
+  const jwt = isi + '.' + b64u_(es256_(baitTeks_(isi), bigDari_(b64uDec_(sifat_('VAPID_PRIVATE')))));
+  cache.put(kunci, jwt, 7200);
+  return jwt;
+}
+// TTL 12 jam: telefon yang tertutup pada waktu pagi tetap menerima bila dihidupkan
+function mintaPush_(ep) {
+  return { url: ep, method: 'post', payload: '', muteHttpExceptions: true, headers: { TTL: '43200', Urgency: 'high', Authorization: 'vapid t=' + jwtVapid_(ep.match(/^https:\/\/[^/]+/)[0]) + ', k=' + sifat_('VAPID_PUBLIC') } };
+}
+
+/** Satu baris satu telefon atau komputer. HANTAR = hari peringatan terakhir, supaya tidak berganda. */
+function tabLanggan_() {
+  var id = sifat_('DATABASE'); if (!id) throw new Error('Jalankan pasang() dahulu.');
+  var ss = SpreadsheetApp.openById(id), sh = ss.getSheetByName('LANGGANAN');
+  if (!sh) { sh = ss.insertSheet('LANGGANAN'); sh.getRange(1, 1, 1, 6).setValues([['ID', 'EMEL', 'ENDPOINT', 'DIDAFTAR', 'HANTAR', 'NOTIS']]).setFontWeight('bold'); sh.setFrozenRows(1); }
+  return sh;
+}
+function bacaLanggan_(sh) {
+  if (sh.getLastRow() < 2) return [];
+  return sh.getRange(2, 1, sh.getLastRow() - 1, 6).getDisplayValues().map(function (r, i) { return { baris: i + 2, id: r[0], emel: r[1], endpoint: r[2], hantar: r[4], notis: r[5] }; }).filter(function (x) { return x.id; });
+}
+function idLanggan_(ep) { return b64u_(sha256_(baitTeks_(ep))).slice(0, 22); }
+/** Hanya pelayan push pelayar yang dikenali (Chrome, Safari, Firefox, Edge). */
+var HOS_PUSH = /^https:\/\/(fcm\.googleapis\.com|[a-z0-9-]+\.push\.apple\.com|[a-z0-9.-]*push\.services\.mozilla\.com|[a-z0-9.-]+\.notify\.windows\.com)\/[^\s"<>]{10,900}$/;
+function endpoint_(x) { if (typeof x !== 'string' || !HOS_PUSH.test(x)) throw ralat_('Pelayar ini tidak menyokong notifikasi. Guna Chrome atau Safari.'); return x; }
+
+function langgan_(guru, d) {
+  if (!sifat_('VAPID_PUBLIC')) throw ralat_('Notifikasi belum disediakan oleh admin.');
+  var ep = endpoint_(d.endpoint), id = idLanggan_(ep);
+  return berkunci_(function () {
+    var sh = tabLanggan_(), ada = bacaLanggan_(sh).filter(function (x) { return x.id === id; })[0];
+    if (ada && ada.emel === guru.emel) return true;
+    var baris = ada ? ada.baris : sh.getLastRow() + 1;
+    if (baris > 2000) throw ralat_('Had telefon sudah dicapai. Hubungi admin.');
+    if (baris > sh.getMaxRows()) sh.insertRowsAfter(sh.getMaxRows(), 200);
+    sh.getRange(baris, 1, 1, 6).setNumberFormat('@').setValues([[id, guru.emel, ep, masa_(), '', '']]);
+    return true;
+  });
+}
+function hentiLanggan_(guru, d) {
+  var id = idLanggan_(endpoint_(d.endpoint));
+  return berkunci_(function () {
+    var sh = tabLanggan_();
+    bacaLanggan_(sh).forEach(function (x) { if (x.id === id && x.emel === guru.emel) sh.deleteRow(x.baris); });
+    return true;
+  });
+}
+/** Service worker bertanya mesejnya. Alamat endpoint ialah rahsia telefon itu sendiri. */
+function notis_(ep) {
+  if (typeof ep !== 'string' || !HOS_PUSH.test(ep) || !sifat_('DATABASE')) return [];
+  var id = idLanggan_(ep), x = bacaLanggan_(tabLanggan_()).filter(function (r) { return r.id === id; })[0];
+  try { return x && x.notis ? JSON.parse(x.notis) : []; } catch (e) { return []; }
+}
+function ujiNotis_(guru, d) {
+  var id = idLanggan_(endpoint_(d.endpoint)), c = CacheService.getScriptCache(), k = 'uji:' + guru.emel, n = Number(c.get(k) || 0);
+  if (n >= 5) throw ralat_('Terlalu banyak ujian. Cuba lagi selepas 10 minit.');
+  c.put(k, String(n + 1), 600);
+  var ikut = {}; ikut[guru.emel] = [{ tajuk: 'Ujian notifikasi PAJSK', isi: 'Notifikasi sudah sedia. Anda akan diingatkan 2 hari sebelum aktiviti dan pada hari itu.', tag: 'uji' }];
+  var h = kirimPush_(ikut, '', id);
+  if (h.tamat) throw ralat_('Langganan telefon ini sudah tamat. Matikan notifikasi, kemudian pasang semula.');
+  if (!h.berjaya) throw ralat_('Notifikasi ujian gagal dihantar. Cuba lagi sebentar.');
+  return true;
+}
+/** ikut = {emel: [notis]}. hari kosong = ujian atau contoh (tidak direkod). id = satu telefon sahaja. */
+function kirimPush_(ikut, hari, id) {
+  var h = { berjaya: 0, gagal: 0, tamat: 0 }, kod = {};
+  if (!sifat_('VAPID_PRIVATE') || !sifat_('VAPID_PUBLIC')) return h;
+  // Mesej ditulis dahulu supaya sudah sedia bila telefon bertanya
+  var sasar = berkunci_(function () {
+    var sh = tabLanggan_();
+    return bacaLanggan_(sh).filter(function (x) {
+      if (!Object.prototype.hasOwnProperty.call(ikut, x.emel) || id && x.id !== id || hari && x.hantar === hari) return false;
+      sh.getRange(x.baris, 6).setValue(JSON.stringify(ikut[x.emel])); return true;
+    });
+  });
+  for (var i = 0; i < sasar.length; i += 50) {
+    var bahagian = sasar.slice(i, i + 50);
+    try { UrlFetchApp.fetchAll(bahagian.map(function (x) { return mintaPush_(x.endpoint); })).forEach(function (r, j) { kod[bahagian[j].id] = r.getResponseCode(); }); }
+    catch (e) { console.error('Push: ' + String(e && e.message || e).slice(0, 200)); }
+  }
+  if (!sasar.length) return h;
+  berkunci_(function () {
+    var sh = tabLanggan_();
+    bacaLanggan_(sh).reverse().forEach(function (x) {
+      var c = kod[x.id];
+      if (c === 404 || c === 410) sh.deleteRow(x.baris);
+      else if (c >= 200 && c < 300 && hari) sh.getRange(x.baris, 5).setValue(hari);
+    });
+  });
+  sasar.forEach(function (x) { var c = kod[x.id]; if (c >= 200 && c < 300) h.berjaya++; else if (c === 404 || c === 410) h.tamat++; else { h.gagal++; if (c) console.error('Push ditolak: ' + c); } });
+  return h;
+}
+function notisPeringatan_(g) {
+  return g.acara.slice(0, 5).map(function (a) {
+    return { tajuk: (a.lagi === 0 ? 'Hari ini' : a.lagi + ' hari lagi') + ': ' + a.nama, isi: tarikhPenuh_(a.tarikh) + '\nTempat: ' + (a.tempat || 'Belum ditetapkan') + ' · Minggu ' + a.minggu, tag: a.tarikh + a.nama };
+  });
+}
 
 /* ---------- jalankan sendiri dalam Apps Script ---------- */
 /** Cipta fail DATABASE, tab rekod dan folder dokumen jika belum ada. Selamat dijalankan semula. Tiada sheet disalin. */

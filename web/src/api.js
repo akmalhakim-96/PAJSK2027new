@@ -1,6 +1,6 @@
 const cfg=window.PAJSK_CONFIG||{};
 export const sedia=!!(cfg.API_URL&&cfg.CLIENT_ID);
-export const CLIENT_ID=cfg.CLIENT_ID;
+export const CLIENT_ID=cfg.CLIENT_ID,API_URL=cfg.API_URL;
 let sesi=null;try{sesi=sessionStorage.getItem('pajsk-sesi')}catch{}
 let tamat=()=>{};
 export const bilaTamat=f=>{tamat=f};
